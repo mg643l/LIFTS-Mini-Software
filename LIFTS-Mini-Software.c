@@ -13,37 +13,50 @@
 #define FORMAT_PRESS_COUNT 5
 #define FORMAT_PRESS_GAP_MS 1000
 #define BUTTON_DEBOUNCE_MS 25
-#define LED_BLINK_HALF_PERIOD_MS 100
+#define ERROR_LED_HALF_PERIOD_MS 500
+#define SUCCESS_LED_BLINK_HALF_PERIOD_MS 100
 #define FORMAT_SUCCESS_BLINK_COUNT 5
+#define LOG_MAX_ROWS 100
 #define LOG_FILE_COUNT 1000
 #define LOG_INTERVAL_MS 1000
+#define STATUS_INTERVAL_MS 5000
+#define FAT_VOLUME_LABEL "0:LIFTS MINI"
 
 static FATFS format_filesystem;
 static FIL log_file;
 static bool log_file_open;
-static const char *pending_error_operation;
-static FRESULT pending_error_result;
+static uint16_t log_row_count;
+static char last_error_message[96];
+static bool error_occurred;
+static bool pending_error_report;
 static bool button_raw_high;
 static bool button_stable_high;
 static uint32_t button_raw_changed_ms;
+static bool error_led_on;
+static uint32_t error_led_changed_ms;
+
+static void report_error(const char *message) {
+    snprintf(last_error_message, sizeof(last_error_message), "%s", message);
+    error_occurred = true;
+    pending_error_report = true;
+
+    if (usb_cdc_connected() &&
+        usb_printf("%s\r\n", last_error_message) >= 0) {
+        pending_error_report = false;
+    }
+}
 
 static void report_fatfs_error(const char *operation, FRESULT result) {
-    if (usb_cdc_connected() &&
-        usb_printf("%s failed (FatFs error %u)\r\n",
-                   operation, (unsigned int)result) >= 0) {
-        return;
-    }
-    pending_error_operation = operation;
-    pending_error_result = result;
+    char message[sizeof(last_error_message)];
+    snprintf(message, sizeof(message), "%s failed (FatFs error %u)",
+             operation, (unsigned int)result);
+    report_error(message);
 }
 
 static void report_pending_error(void) {
-    if (pending_error_operation != NULL && usb_cdc_connected()) {
-        if (usb_printf("%s failed (FatFs error %u)\r\n",
-                       pending_error_operation,
-                       (unsigned int)pending_error_result) >= 0) {
-            pending_error_operation = NULL;
-        }
+    if (pending_error_report && usb_cdc_connected() &&
+        usb_printf("%s\r\n", last_error_message) >= 0) {
+        pending_error_report = false;
     }
 }
 
@@ -84,7 +97,7 @@ static void mark_log_number(const char *filename, bool used[LOG_FILE_COUNT]) {
     used[number] = true;
 }
 
-static FRESULT scan_csv_files(bool used[LOG_FILE_COUNT], bool print_names) {
+static FRESULT scan_csv_files(bool used[LOG_FILE_COUNT]) {
     DIR directory;
     FILINFO entry;
 
@@ -106,13 +119,7 @@ static FRESULT scan_csv_files(bool used[LOG_FILE_COUNT], bool print_names) {
             continue;
         }
 
-        if (used != NULL) {
-            mark_log_number(entry.fname, used);
-        }
-        if (print_names && usb_printf("%s\r\n", entry.fname) < 0) {
-            result = FR_TIMEOUT;
-            break;
-        }
+        mark_log_number(entry.fname, used);
     }
 
     FRESULT close_result = f_closedir(&directory);
@@ -121,7 +128,7 @@ static FRESULT scan_csv_files(bool used[LOG_FILE_COUNT], bool print_names) {
 
 static FRESULT create_log_file(void) {
     bool used[LOG_FILE_COUNT];
-    FRESULT result = scan_csv_files(used, false);
+    FRESULT result = scan_csv_files(used);
     if (result != FR_OK) {
         return result;
     }
@@ -142,6 +149,7 @@ static FRESULT create_log_file(void) {
         }
 
         log_file_open = true;
+        log_row_count = 0;
         static const char header[] = "random_1,random_2\r\n";
         UINT bytes_written = 0;
         result = f_write(&log_file, header, sizeof(header) - 1,
@@ -168,14 +176,22 @@ static FRESULT start_logging(void) {
     if (result != FR_OK) {
         return result;
     }
+    result = f_setlabel(FAT_VOLUME_LABEL);
+    if (result != FR_OK) {
+        return result;
+    }
     return create_log_file();
 }
 
 static FRESULT write_random_row(void) {
+    if (log_row_count >= LOG_MAX_ROWS) {
+        return FR_OK;
+    }
+
     char row[32];
     int length = snprintf(row, sizeof(row), "%lu,%lu\r\n",
-                          (unsigned long)get_rand_32(),
-                          (unsigned long)get_rand_32());
+                          (unsigned long)(get_rand_32() % 10u + 1u),
+                          (unsigned long)(get_rand_32() % 10u + 1u));
     if (length < 0 || (size_t)length >= sizeof(row)) {
         return FR_INVALID_PARAMETER;
     }
@@ -185,7 +201,13 @@ static FRESULT write_random_row(void) {
     if (result == FR_OK && bytes_written != (UINT)length) {
         result = FR_DISK_ERR;
     }
-    return result == FR_OK ? f_sync(&log_file) : result;
+    if (result == FR_OK) {
+        result = f_sync(&log_file);
+        if (result == FR_OK) {
+            log_row_count++;
+        }
+    }
+    return result;
 }
 
 static void initialize_button_and_led(void) {
@@ -242,15 +264,32 @@ static FRESULT format_flash(void) {
     if (result != FR_OK) {
         return result;
     }
-    return f_mount(&format_filesystem, "0:", 1);
+    result = f_mount(&format_filesystem, "0:", 1);
+    if (result != FR_OK) {
+        return result;
+    }
+    return f_setlabel(FAT_VOLUME_LABEL);
 }
 
 static void blink_success(void) {
     for (int i = 0; i < FORMAT_SUCCESS_BLINK_COUNT; ++i) {
         gpio_put(FORMAT_LED_PIN, 1);
-        sleep_ms(LED_BLINK_HALF_PERIOD_MS);
+        sleep_ms(SUCCESS_LED_BLINK_HALF_PERIOD_MS);
         gpio_put(FORMAT_LED_PIN, 0);
-        sleep_ms(LED_BLINK_HALF_PERIOD_MS);
+        sleep_ms(SUCCESS_LED_BLINK_HALF_PERIOD_MS);
+    }
+}
+
+static void update_error_led(uint32_t now_ms) {
+    if (!error_occurred) {
+        return;
+    }
+
+    if ((uint32_t)(now_ms - error_led_changed_ms) >=
+        ERROR_LED_HALF_PERIOD_MS) {
+        error_led_on = !error_led_on;
+        error_led_changed_ms = now_ms;
+        gpio_put(FORMAT_LED_PIN, error_led_on);
     }
 }
 
@@ -258,7 +297,11 @@ int main(void) {
     initialize_button_and_led();
     bool mass_storage_mode = !gpio_get(FORMAT_BUTTON_PIN);
     if (!usb_init(mass_storage_mode)) {
-        panic("TinyUSB initialization failed");
+        report_error("TinyUSB initialization failed");
+        while (true) {
+            update_error_led(to_ms_since_boot(get_absolute_time()));
+            sleep_ms(1);
+        }
     }
 
     if (mass_storage_mode) {
@@ -273,7 +316,7 @@ int main(void) {
     } else {
         FRESULT result = start_logging();
         if (result != FR_OK) {
-            report_fatfs_error("Create log file", result);
+            report_fatfs_error("Start logging", result);
         }
     }
 
@@ -281,23 +324,22 @@ int main(void) {
     uint32_t last_press_ms = 0;
 
     absolute_time_t next_log = make_timeout_time_ms(LOG_INTERVAL_MS);
-    absolute_time_t next_csv_listing = make_timeout_time_ms(LOG_INTERVAL_MS);
+    absolute_time_t next_status = make_timeout_time_ms(STATUS_INTERVAL_MS);
     while (true) {
         usb_task();
         report_pending_error();
 
-        if (time_reached(next_csv_listing)) {
-            next_csv_listing = make_timeout_time_ms(LOG_INTERVAL_MS);
-            if (usb_cdc_connected() &&
-                usb_printf("CSV files on flash:\r\n") >= 0) {
-                FRESULT result = scan_csv_files(NULL, true);
-                if (result != FR_OK && result != FR_TIMEOUT) {
-                    report_fatfs_error("List CSV files", result);
-                }
+        if (time_reached(next_status)) {
+            next_status = delayed_by_ms(next_status, STATUS_INTERVAL_MS);
+            if (usb_cdc_connected()) {
+                usb_printf("%s\r\n", error_occurred
+                                        ? last_error_message
+                                        : "All systems okay");
             }
         }
 
         uint32_t now_ms = to_ms_since_boot(get_absolute_time());
+        update_error_led(now_ms);
         if (press_count > 0 &&
             (uint32_t)(now_ms - last_press_ms) > FORMAT_PRESS_GAP_MS) {
             press_count = 0;
@@ -325,7 +367,7 @@ int main(void) {
                 }
 
                 if (!w25q128_init()) {
-                    usb_printf("Format cancelled: W25Q128JV not detected\r\n");
+                    report_error("Format cancelled: W25Q128JV not detected");
                     gpio_put(FORMAT_LED_PIN, 0);
                 } else {
                     usb_printf("Formatting flash...\r\n");
@@ -336,19 +378,19 @@ int main(void) {
                         if (result != FR_OK) {
                             report_fatfs_error("Create log file", result);
                             gpio_put(FORMAT_LED_PIN, 0);
-                        } else {
+                        } else if (!error_occurred) {
                             blink_success();
                         }
                     } else {
-                        usb_printf("Format failed (FatFs error %u)\r\n",
-                                   (unsigned int)result);
+                        report_fatfs_error("Format flash", result);
                         gpio_put(FORMAT_LED_PIN, 0);
                     }
                 }
             }
         }
 
-        if (log_file_open && time_reached(next_log)) {
+        if (log_file_open && log_row_count < LOG_MAX_ROWS &&
+            time_reached(next_log)) {
             FRESULT result = write_random_row();
             if (result != FR_OK) {
                 report_fatfs_error("Write CSV row", result);

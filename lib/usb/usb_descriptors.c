@@ -101,7 +101,7 @@ static const uint8_t mass_storage_configuration_descriptor[] = {
 static const char *const string_descriptors[] = {
     (const char[]){0x09, 0x04},
     "LIFTS",
-    "LIFTS Mini Software",
+    "LIFTS Mini Data",
     "CDC",
     "Flash Storage"
 };
@@ -134,9 +134,6 @@ const uint16_t *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
         }
 
         const char *string = string_descriptors[index];
-        if (index == STRID_PRODUCT && usb_mass_storage_mode()) {
-            string = "LIFTS Mini Storage";
-        }
         char_count = strlen(string);
         if (char_count > 31) {
             char_count = 31;

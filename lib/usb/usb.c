@@ -95,7 +95,7 @@ void tud_msc_inquiry_cb(uint8_t lun, uint8_t vendor_id[8],
     memset(product_id, ' ', 16);
     memset(product_rev, ' ', 4);
     memcpy(vendor_id, "LIFTS", 5);
-    memcpy(product_id, "Mini Flash Storage", 18);
+    memcpy(product_id, "LIFTS Mini Data", 15);
     memcpy(product_rev, "1.0", 3);
 }
 
