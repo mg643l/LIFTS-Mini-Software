@@ -37,7 +37,8 @@ pico_sdk_init()
 
 add_executable(LIFTS-Mini-Software
         LIFTS-Mini-Software.c
-        usb_descriptors.c
+        lib/usb/usb.c
+        lib/usb/usb_descriptors.c
 )
 
 pico_set_program_name(LIFTS-Mini-Software "LIFTS-Mini-Software")
@@ -56,6 +57,8 @@ target_link_libraries(LIFTS-Mini-Software
 # Add the standard include files to the build
 target_include_directories(LIFTS-Mini-Software PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}
+        ${CMAKE_CURRENT_LIST_DIR}/lib
+        ${CMAKE_CURRENT_LIST_DIR}/lib/usb
 )
 
 pico_add_extra_outputs(LIFTS-Mini-Software)

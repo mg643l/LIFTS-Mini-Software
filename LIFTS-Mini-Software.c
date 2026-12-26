@@ -1,19 +1,17 @@
 #include "pico/stdlib.h"
-#include "tusb.h"
+#include "usb/usb.h"
 
 int main(void) {
-    if (!tusb_init()) {
+    if (!usb_init()) {
         panic("TinyUSB initialization failed");
     }
 
     absolute_time_t next_print = get_absolute_time();
     while (true) {
-        tud_task();
+        usb_task();
 
-        if (tud_cdc_connected() && time_reached(next_print)) {
-            static const char message[] = "Hello, world!\r\n";
-            tud_cdc_write(message, sizeof(message) - 1);
-            tud_cdc_write_flush();
+        if (usb_cdc_connected() && time_reached(next_print)) {
+            usb_printf("Hello, world!\r\n");
             next_print = make_timeout_time_ms(1000);
         }
 
