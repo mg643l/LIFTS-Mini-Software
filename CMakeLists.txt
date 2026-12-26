@@ -37,6 +37,10 @@ pico_sdk_init()
 
 add_executable(LIFTS-Mini-Software
         LIFTS-Mini-Software.c
+        lib/storage/w25q128.c
+        lib/storage/flash_diskio.c
+        lib/fatfs/ff.c
+        lib/fatfs/ffunicode.c
         lib/usb/usb.c
         lib/usb/usb_descriptors.c
 )
@@ -59,6 +63,7 @@ target_link_libraries(LIFTS-Mini-Software
 target_include_directories(LIFTS-Mini-Software PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}
         ${CMAKE_CURRENT_LIST_DIR}/lib
+        ${CMAKE_CURRENT_LIST_DIR}/lib/fatfs
         ${CMAKE_CURRENT_LIST_DIR}/lib/usb
 )
 
