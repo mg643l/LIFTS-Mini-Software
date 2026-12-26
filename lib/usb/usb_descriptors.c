@@ -3,6 +3,7 @@
 
 #include "usb/usb.h"
 
+/* USB identity shared by both operating modes. */
 #define USB_VID 0x2E8A
 #define USB_PID 0x0009
 
@@ -106,6 +107,7 @@ static const char *const string_descriptors[] = {
     "Flash Storage"
 };
 
+/* Return the device descriptor appropriate to the active operating mode. */
 const uint8_t *tud_descriptor_device_cb(void) {
     if (usb_mass_storage_mode()) {
         return (const uint8_t *)&mass_storage_device_descriptor;
@@ -113,6 +115,7 @@ const uint8_t *tud_descriptor_device_cb(void) {
     return (const uint8_t *)&device_descriptor;
 }
 
+/* Return the CDC or mass-storage configuration descriptor. */
 const uint8_t *tud_descriptor_configuration_cb(uint8_t index) {
     (void)index;
     return usb_mass_storage_mode()
@@ -120,6 +123,7 @@ const uint8_t *tud_descriptor_configuration_cb(uint8_t index) {
                : cdc_configuration_descriptor;
 }
 
+/* Build a USB string descriptor on demand. */
 const uint16_t *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
     (void)langid;
     static uint16_t descriptor[32];

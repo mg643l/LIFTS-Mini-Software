@@ -37,6 +37,10 @@ pico_sdk_init()
 
 add_executable(LIFTS-Mini-Software
         LIFTS-Mini-Software.c
+        lib/board/board.c
+        lib/logging/data_logger.c
+        lib/status/status.c
+        lib/storage/format_flash.c
         lib/storage/w25q128.c
         lib/storage/flash_diskio.c
         lib/fatfs/ff.c

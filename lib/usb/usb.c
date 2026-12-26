@@ -14,9 +14,11 @@
 #define MSC_LOGICAL_UNIT 0
 #define MSC_BLOCK_SIZE 512u
 
+/* Selected USB operating mode and a scratch block for MSC transfers. */
 static bool selected_mass_storage_mode;
 static BYTE msc_block_buffer[MSC_BLOCK_SIZE];
 
+/* Check or initialise the FatFs disk used by USB mass storage. */
 static bool msc_disk_ready(void) {
     DSTATUS status = disk_status(MSC_LOGICAL_UNIT);
     if ((status & STA_NOINIT) != 0) {
@@ -25,7 +27,8 @@ static bool msc_disk_ready(void) {
     return status == 0;
 }
 
-bool usb_init(bool mass_storage_mode) {
+bool usb_initialise(bool mass_storage_mode) {
+    /* Remember the mode for descriptor selection, then start TinyUSB. */
     selected_mass_storage_mode = mass_storage_mode;
     return tusb_init();
 }
@@ -34,6 +37,7 @@ bool usb_mass_storage_mode(void) {
     return selected_mass_storage_mode;
 }
 
+/* Service USB events; this should be called frequently from the main loop. */
 void usb_task(void) {
     tud_task();
 }

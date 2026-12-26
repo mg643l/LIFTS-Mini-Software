@@ -12,12 +12,13 @@
 static bool disk_ready;
 static uint8_t erase_block_buffer[W25Q128_SECTOR_SIZE];
 
+/* Initialise the flash when requested by the FatFs disk layer. */
 DSTATUS disk_initialize(BYTE pdrv) {
     if (pdrv != FLASH_DISK_NUMBER) {
         return STA_NOINIT;
     }
 
-    disk_ready = w25q128_init();
+    disk_ready = w25q128_initialise();
     return disk_ready ? 0 : STA_NOINIT;
 }
 
@@ -28,6 +29,7 @@ DSTATUS disk_status(BYTE pdrv) {
     return 0;
 }
 
+/* Translate 512-byte logical sectors into flash read addresses. */
 DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count) {
     if (pdrv != FLASH_DISK_NUMBER || buff == NULL || count == 0) {
         return RES_PARERR;
@@ -45,6 +47,7 @@ DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count) {
     return w25q128_read(address, buff, length) ? RES_OK : RES_ERROR;
 }
 
+/* Rewrite complete 4 KiB flash sectors to preserve unwritten data. */
 DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count) {
     if (pdrv != FLASH_DISK_NUMBER || buff == NULL || count == 0) {
         return RES_PARERR;
@@ -94,6 +97,7 @@ DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count) {
     return RES_OK;
 }
 
+/* Return FatFs geometry and synchronisation information. */
 DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff) {
     if (pdrv != FLASH_DISK_NUMBER) {
         return RES_PARERR;

@@ -1,0 +1,212 @@
+#include "logging/data_logger.h"
+
+#include "storage/w25q128.h"
+
+#include "pico/rand.h"
+
+#include <stdio.h>
+#include <string.h>
+
+/* FatFs volume settings and log limits. */
+#define FAT_VOLUME_LABEL "0:LIFTS MINI"
+#define LOG_MAX_ROWS 100
+#define LOG_FILE_COUNT 1000
+
+static FATFS filesystem;
+static FIL log_file;
+static bool log_file_open;
+static uint16_t log_row_count;
+
+/* Convert an ASCII character to upper case. */
+static char uppercase_ascii(char character) {
+    if (character >= 'a' && character <= 'z') {
+        return (char)(character - 'a' + 'A');
+    }
+    return character;
+}
+
+static bool has_csv_extension(const char *filename) {
+    size_t length = strlen(filename);
+    return length >= 4 &&
+           filename[length - 4] == '.' &&
+           uppercase_ascii(filename[length - 3]) == 'C' &&
+           uppercase_ascii(filename[length - 2]) == 'S' &&
+           uppercase_ascii(filename[length - 1]) == 'V';
+}
+
+static void mark_log_number(const char *filename, bool used[LOG_FILE_COUNT]) {
+    if (strlen(filename) != 10 ||
+        uppercase_ascii(filename[0]) != 'L' ||
+        uppercase_ascii(filename[1]) != 'O' ||
+        uppercase_ascii(filename[2]) != 'G' ||
+        uppercase_ascii(filename[6]) != '.' ||
+        uppercase_ascii(filename[7]) != 'C' ||
+        uppercase_ascii(filename[8]) != 'S' ||
+        uppercase_ascii(filename[9]) != 'V' ||
+        filename[3] < '0' || filename[3] > '9' ||
+        filename[4] < '0' || filename[4] > '9' ||
+        filename[5] < '0' || filename[5] > '9') {
+        return;
+    }
+
+    unsigned int number = (unsigned int)(filename[3] - '0') * 100u +
+                          (unsigned int)(filename[4] - '0') * 10u +
+                          (unsigned int)(filename[5] - '0');
+    used[number] = true;
+}
+
+static FRESULT scan_csv_files(bool used[LOG_FILE_COUNT]) {
+    DIR directory;
+    FILINFO entry;
+
+    memset(used, 0, sizeof(bool) * LOG_FILE_COUNT);
+
+    FRESULT result = f_opendir(&directory, "0:/");
+    if (result != FR_OK) {
+        return result;
+    }
+
+    while (true) {
+        result = f_readdir(&directory, &entry);
+        if (result != FR_OK || entry.fname[0] == '\0') {
+            break;
+        }
+        if ((entry.fattrib & AM_DIR) == 0 && has_csv_extension(entry.fname)) {
+            mark_log_number(entry.fname, used);
+        }
+    }
+
+    FRESULT close_result = f_closedir(&directory);
+    return result == FR_OK ? close_result : result;
+}
+
+static FRESULT create_log_file(void) {
+    bool used[LOG_FILE_COUNT];
+    FRESULT result = scan_csv_files(used);
+    if (result != FR_OK) {
+        return result;
+    }
+
+    char filename[16];
+    for (unsigned int number = 0; number < LOG_FILE_COUNT; ++number) {
+        if (used[number]) {
+            continue;
+        }
+
+        snprintf(filename, sizeof(filename), "0:/LOG%03u.csv", number);
+        result = f_open(&log_file, filename, FA_WRITE | FA_CREATE_NEW);
+        if (result == FR_EXIST) {
+            continue;
+        }
+        if (result != FR_OK) {
+            return result;
+        }
+
+        log_file_open = true;
+        log_row_count = 0;
+        static const char header[] = "random_1,random_2\r\n";
+        UINT bytes_written = 0;
+        result = f_write(&log_file, header, sizeof(header) - 1,
+                         &bytes_written);
+        if (result == FR_OK && bytes_written != sizeof(header) - 1) {
+            result = FR_DISK_ERR;
+        }
+        if (result == FR_OK) {
+            result = f_sync(&log_file);
+        }
+        if (result != FR_OK) {
+            f_close(&log_file);
+            log_file_open = false;
+            return result;
+        }
+        return FR_OK;
+    }
+
+    return FR_DENIED;
+}
+
+FRESULT data_logger_start(void) {
+    /* Mount the volume, apply the label, and open the first free log name. */
+    FRESULT result = f_mount(&filesystem, "0:", 1);
+    if (result != FR_OK) {
+        return result;
+    }
+    result = f_setlabel(FAT_VOLUME_LABEL);
+    if (result != FR_OK) {
+        return result;
+    }
+    return create_log_file();
+}
+
+FRESULT data_logger_write_random_row(void) {
+    /* Stop adding rows once the configured row limit is reached. */
+    if (!log_file_open || log_row_count >= LOG_MAX_ROWS) {
+        return FR_OK;
+    }
+
+    char row[32];
+    int length = snprintf(row, sizeof(row), "%lu,%lu\r\n",
+                          (unsigned long)(get_rand_32() % 10u + 1u),
+                          (unsigned long)(get_rand_32() % 10u + 1u));
+    if (length < 0 || (size_t)length >= sizeof(row)) {
+        return FR_INVALID_PARAMETER;
+    }
+
+    UINT bytes_written = 0;
+    FRESULT result = f_write(&log_file, row, (UINT)length, &bytes_written);
+    if (result == FR_OK && bytes_written != (UINT)length) {
+        result = FR_DISK_ERR;
+    }
+    if (result == FR_OK) {
+        result = f_sync(&log_file);
+        if (result == FR_OK) {
+            log_row_count++;
+        }
+    }
+    return result;
+}
+
+FRESULT data_logger_close(void) {
+    /* FatFs reports FR_OK when closing an already closed file. */
+    if (!log_file_open) {
+        return FR_OK;
+    }
+    FRESULT result = f_close(&log_file);
+    log_file_open = false;
+    return result;
+}
+
+FRESULT data_logger_format(void) {
+    /* Allocate a stack buffer for the filesystem formatting operation. */
+    static BYTE work_buffer[FF_MAX_SS];
+    const MKFS_PARM options = {
+        .fmt = FM_FAT | FM_SFD,
+        .n_fat = 2,
+        .align = W25Q128_SECTOR_SIZE / 512,
+        .n_root = 512,
+        .au_size = 2048
+    };
+
+    FRESULT result = f_mount(&filesystem, "0:", 0);
+    if (result != FR_OK) {
+        return result;
+    }
+    result = f_mkfs("0:", &options, work_buffer, sizeof(work_buffer));
+    if (result != FR_OK) {
+        f_mount(NULL, "0:", 0);
+        return result;
+    }
+    result = f_mount(NULL, "0:", 0);
+    if (result != FR_OK) {
+        return result;
+    }
+    result = f_mount(&filesystem, "0:", 1);
+    if (result != FR_OK) {
+        return result;
+    }
+    return f_setlabel(FAT_VOLUME_LABEL);
+}
+
+bool data_logger_is_open(void) {
+    return log_file_open;
+}

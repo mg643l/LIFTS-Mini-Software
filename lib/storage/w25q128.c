@@ -6,6 +6,7 @@
 #include "hardware/spi.h"
 #include "pico/stdlib.h"
 
+/* Flash SPI and command configuration. */
 #define FLASH_SPI spi0
 #define FLASH_SCK_PIN 22
 #define FLASH_MISO_PIN 20
@@ -24,6 +25,7 @@
 #define FLASH_STATUS_WEL 0x02
 #define FLASH_OPERATION_TIMEOUT_MS 2000
 
+/* Cache whether the SPI peripheral has already been configured. */
 static bool spi_configured;
 
 static void flash_select(void) {
@@ -34,6 +36,7 @@ static void flash_deselect(void) {
     gpio_put(FLASH_CS_PIN, 1);
 }
 
+/* Perform a SPI write, read, or combined transfer. */
 static bool flash_transfer(const uint8_t *tx, uint8_t *rx, size_t length) {
     if (tx != NULL && spi_write_blocking(FLASH_SPI, tx, length) != length) {
         return false;
@@ -56,6 +59,7 @@ static uint8_t flash_read_status(void) {
     return ok ? status : 0xFF;
 }
 
+/* Wait for the flash busy flag to clear within the operation timeout. */
 static bool flash_wait_ready(void) {
     absolute_time_t deadline = make_timeout_time_ms(FLASH_OPERATION_TIMEOUT_MS);
     while (!time_reached(deadline)) {
@@ -76,6 +80,7 @@ static bool flash_write_enable(void) {
     return ok && status != 0xFF && (status & FLASH_STATUS_WEL) != 0;
 }
 
+/* Send a command and 24-bit address, leaving the chip selected. */
 static bool flash_send_address(uint8_t command, uint32_t address) {
     const uint8_t packet[] = {
         command,
@@ -100,7 +105,7 @@ bool w25q128_read_jedec_id(uint8_t id[3]) {
     return ok;
 }
 
-bool w25q128_init(void) {
+bool w25q128_initialise(void) {
     if (!spi_configured) {
         const uint chip_select_pins[] = {3, 5, 11};
         for (size_t i = 0; i < count_of(chip_select_pins); ++i) {
@@ -126,6 +131,7 @@ bool w25q128_init(void) {
            id[0] == 0xEF && id[1] == 0x40 && id[2] == 0x18;
 }
 
+/* Enforce address and buffer bounds before issuing a read command. */
 bool w25q128_read(uint32_t address, void *buffer, size_t length) {
     if (!spi_configured || (buffer == NULL && length != 0) ||
         address > W25Q128_CAPACITY_BYTES ||
@@ -142,6 +148,7 @@ bool w25q128_read(uint32_t address, void *buffer, size_t length) {
     return ok;
 }
 
+/* Erase and then verify a complete 4 KiB sector. */
 bool w25q128_erase_sector(uint32_t address) {
     if (!spi_configured || address >= W25Q128_CAPACITY_BYTES ||
         address % W25Q128_SECTOR_SIZE != 0 ||
@@ -172,6 +179,7 @@ bool w25q128_erase_sector(uint32_t address) {
     return true;
 }
 
+/* Programme and verify at most one 256-byte flash page. */
 bool w25q128_program_page(uint32_t address, const uint8_t *data, size_t length) {
     if (!spi_configured || data == NULL || length == 0 ||
         length > W25Q128_PAGE_SIZE ||
