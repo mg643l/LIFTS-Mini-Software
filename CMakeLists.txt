@@ -52,7 +52,8 @@ pico_enable_stdio_usb(LIFTS-Mini-Software 0)
 target_link_libraries(LIFTS-Mini-Software
         pico_stdlib)
 target_link_libraries(LIFTS-Mini-Software
-        tinyusb_device)
+        tinyusb_device
+        hardware_spi)
 
 # Add the standard include files to the build
 target_include_directories(LIFTS-Mini-Software PRIVATE
