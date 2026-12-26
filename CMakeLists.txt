@@ -35,18 +35,23 @@ pico_sdk_init()
 
 # Add executable. Default name is the project name, version 0.1
 
-add_executable(LIFTS-Mini-Software LIFTS-Mini-Software.c )
+add_executable(LIFTS-Mini-Software
+        LIFTS-Mini-Software.c
+        usb_descriptors.c
+)
 
 pico_set_program_name(LIFTS-Mini-Software "LIFTS-Mini-Software")
 pico_set_program_version(LIFTS-Mini-Software "0.1")
 
 # Modify the below lines to enable/disable output over UART/USB
 pico_enable_stdio_uart(LIFTS-Mini-Software 0)
-pico_enable_stdio_usb(LIFTS-Mini-Software 1)
+pico_enable_stdio_usb(LIFTS-Mini-Software 0)
 
 # Add the standard library to the build
 target_link_libraries(LIFTS-Mini-Software
         pico_stdlib)
+target_link_libraries(LIFTS-Mini-Software
+        tinyusb_device)
 
 # Add the standard include files to the build
 target_include_directories(LIFTS-Mini-Software PRIVATE
