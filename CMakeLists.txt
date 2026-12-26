@@ -42,6 +42,7 @@ add_executable(LIFTS-Mini-Software
         lib/status/status.c
         lib/storage/format_flash.c
         lib/storage/w25q128.c
+        lib/bmp585/BMP585Sensor.c
         lib/storage/flash_diskio.c
         lib/fatfs/ff.c
         lib/fatfs/ffunicode.c

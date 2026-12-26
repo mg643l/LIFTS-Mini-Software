@@ -1,4 +1,5 @@
 #include "board/board.h"
+#include "bmp585/BMP585Sensor.h"
 #include "logging/data_logger.h"
 #include "status/status.h"
 #include "storage/format_flash.h"
@@ -8,16 +9,18 @@
 #include "ff.h"
 #include "pico/stdlib.h"
 
-#include <stdio.h>
+#include <stdint.h>
 
-/* Timing limits used by the format gesture and the two periodic tasks. */
+#define BMP585_CS_PIN 11
+#define BMP585_EXPECTED_CHIP_ID 0x51
+
 #define FORMAT_PRESS_COUNT 5
 #define FORMAT_PRESS_GAP_MS 1000
 #define LOG_INTERVAL_MS 1000
+#define SENSOR_INTERVAL_MS 1000
 #define STATUS_INTERVAL_MS 5000
 
 int main(void) {
-    /* Initialise the board hardware before selecting an operating mode. */
     board_initialise();
 
     bool mass_storage_mode = board_format_mode_active();
@@ -29,7 +32,7 @@ int main(void) {
         }
     }
 
-    /* Holding the format button at startup exposes the flash as USB storage. */
+    /* The mass-storage callbacks access flash synchronously through usb_task. */
     if (mass_storage_mode) {
         while (true) {
             usb_task();
@@ -37,7 +40,7 @@ int main(void) {
         }
     }
 
-    /* Prepare the flash and create or open the current CSV log. */
+    /* Initialise flash first so its CS and all other SPI CS lines are high. */
     if (!w25q128_initialise()) {
         status_report_fatfs_error("Flash initialisation", FR_NOT_READY);
     } else {
@@ -47,10 +50,15 @@ int main(void) {
         }
     }
 
-    /* Track repeated button presses and the timing of periodic tasks. */
+    bmp585_sensor_t sensor;
+    if (!bmp585_sensor_init(&sensor, BMP585_CS_PIN)) {
+        usb_printf("BMP585 power-up check failed; continuing chip-ID reads\r\n");
+    }
+
     uint8_t press_count = 0;
     uint32_t last_press_ms = 0;
     absolute_time_t next_log = make_timeout_time_ms(LOG_INTERVAL_MS);
+    absolute_time_t next_sensor = get_absolute_time();
     absolute_time_t next_status = make_timeout_time_ms(STATUS_INTERVAL_MS);
 
     while (true) {
@@ -80,6 +88,25 @@ int main(void) {
             if (press_count == FORMAT_PRESS_COUNT) {
                 press_count = 0;
                 format_flash();
+            }
+        }
+
+        /* SPI calls are synchronous; sensor and flash CS are never low together. */
+        if (time_reached(next_sensor)) {
+            uint8_t chip_id;
+            if (bmp585_read_register(&sensor, BMP585_REG_CHIP_ID, &chip_id)) {
+                usb_printf("BMP585 chip ID: 0x%02X%s\r\n",
+                           (unsigned int)chip_id,
+                           chip_id == BMP585_EXPECTED_CHIP_ID
+                               ? ""
+                               : " (unexpected; expected 0x51)");
+            } else {
+                usb_printf("BMP585 SPI read failed\r\n");
+            }
+
+            next_sensor = delayed_by_ms(next_sensor, SENSOR_INTERVAL_MS);
+            while (time_reached(next_sensor)) {
+                next_sensor = delayed_by_ms(next_sensor, SENSOR_INTERVAL_MS);
             }
         }
 
