@@ -1,5 +1,6 @@
 #include "logging/data_logger.h"
 
+#include "pico/time.h"
 #include "storage/w25q128.h"
 
 #include <stdint.h>
@@ -103,7 +104,8 @@ static FRESULT create_log_file(void) {
 
         log_file_open = true;
         log_row_count = 0;
-        static const char header[] = "pressure_pa,temperature_c\r\n";
+        static const char header[] =
+            "timestamp_ms,pressure_pa,temperature_c\r\n";
         UINT bytes_written = 0;
         result = f_write(&log_file, header, sizeof(header) - 1,
                          &bytes_written);
@@ -157,7 +159,8 @@ FRESULT data_logger_write_sensor_row(const bmp585_data_t *data) {
 
     char row[64];
     int length = snprintf(
-        row, sizeof(row), "%lu.%02lu,%s%lu.%02lu\r\n",
+        row, sizeof(row), "%llu,%lu.%02lu,%s%lu.%02lu\r\n",
+        (unsigned long long)(time_us_64() / 1000),
         (unsigned long)(pressure_centi / 100),
         (unsigned long)(pressure_centi % 100),
         temperature_sign,
