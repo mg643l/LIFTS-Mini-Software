@@ -4,13 +4,34 @@
 #include <stdio.h>
 
 #include "pico/stdlib.h"
+#include "ff.h"
+#include "diskio.h"
+#include "storage/w25q128.h"
 #include "tusb.h"
 
 #define CDC_PRINTF_BUFFER_SIZE 256
 #define CDC_PRINTF_TIMEOUT_MS 500
+#define MSC_LOGICAL_UNIT 0
+#define MSC_BLOCK_SIZE 512u
 
-bool usb_init(void) {
+static bool selected_mass_storage_mode;
+static BYTE msc_block_buffer[MSC_BLOCK_SIZE];
+
+static bool msc_disk_ready(void) {
+    DSTATUS status = disk_status(MSC_LOGICAL_UNIT);
+    if ((status & STA_NOINIT) != 0) {
+        status = disk_initialize(MSC_LOGICAL_UNIT);
+    }
+    return status == 0;
+}
+
+bool usb_init(bool mass_storage_mode) {
+    selected_mass_storage_mode = mass_storage_mode;
     return tusb_init();
+}
+
+bool usb_mass_storage_mode(void) {
+    return selected_mass_storage_mode;
 }
 
 void usb_task(void) {
@@ -65,4 +86,96 @@ int usb_printf(const char *format, ...) {
     }
 
     return length;
+}
+
+void tud_msc_inquiry_cb(uint8_t lun, uint8_t vendor_id[8],
+                        uint8_t product_id[16], uint8_t product_rev[4]) {
+    (void)lun;
+    memset(vendor_id, ' ', 8);
+    memset(product_id, ' ', 16);
+    memset(product_rev, ' ', 4);
+    memcpy(vendor_id, "LIFTS", 5);
+    memcpy(product_id, "Mini Flash Storage", 18);
+    memcpy(product_rev, "1.0", 3);
+}
+
+bool tud_msc_test_unit_ready_cb(uint8_t lun) {
+    if (lun != MSC_LOGICAL_UNIT || !msc_disk_ready()) {
+        tud_msc_set_sense(lun, SCSI_SENSE_NOT_READY, 0x3a, 0x00);
+        return false;
+    }
+    return true;
+}
+
+void tud_msc_capacity_cb(uint8_t lun, uint32_t *block_count,
+                         uint16_t *block_size) {
+    (void)lun;
+    *block_count = W25Q128_CAPACITY_BYTES / MSC_BLOCK_SIZE;
+    *block_size = MSC_BLOCK_SIZE;
+}
+
+bool tud_msc_is_writable_cb(uint8_t lun) {
+    return lun == MSC_LOGICAL_UNIT;
+}
+
+int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset,
+                          void *buffer, uint32_t bufsize) {
+    if (lun != MSC_LOGICAL_UNIT || buffer == NULL ||
+        offset > MSC_BLOCK_SIZE || bufsize > MSC_BLOCK_SIZE - offset ||
+        !msc_disk_ready()) {
+        return -1;
+    }
+    if (bufsize == 0) {
+        return 0;
+    }
+
+    BYTE *destination = buffer;
+    if (offset == 0 && bufsize == MSC_BLOCK_SIZE) {
+        return disk_read(MSC_LOGICAL_UNIT, destination, lba, 1) == RES_OK
+                   ? (int32_t)bufsize
+                   : -1;
+    }
+    if (disk_read(MSC_LOGICAL_UNIT, msc_block_buffer, lba, 1) != RES_OK) {
+        return -1;
+    }
+    memcpy(destination, msc_block_buffer + offset, bufsize);
+    return (int32_t)bufsize;
+}
+
+int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset,
+                           uint8_t *buffer, uint32_t bufsize) {
+    if (lun != MSC_LOGICAL_UNIT || buffer == NULL ||
+        offset > MSC_BLOCK_SIZE || bufsize > MSC_BLOCK_SIZE - offset ||
+        !msc_disk_ready()) {
+        return -1;
+    }
+    if (bufsize == 0) {
+        return 0;
+    }
+
+    if (offset != 0 || bufsize != MSC_BLOCK_SIZE) {
+        if (disk_read(MSC_LOGICAL_UNIT, msc_block_buffer, lba, 1) != RES_OK) {
+            return -1;
+        }
+        memcpy(msc_block_buffer + offset, buffer, bufsize);
+        buffer = msc_block_buffer;
+    }
+    return disk_write(MSC_LOGICAL_UNIT, buffer, lba, 1) == RES_OK
+               ? (int32_t)bufsize
+               : -1;
+}
+
+int32_t tud_msc_scsi_cb(uint8_t lun, uint8_t const scsi_cmd[16],
+                        void *buffer, uint16_t bufsize) {
+    (void)lun;
+    (void)scsi_cmd;
+    (void)buffer;
+    (void)bufsize;
+    return -1;
+}
+
+void tud_msc_write10_complete_cb(uint8_t lun) {
+    if (lun == MSC_LOGICAL_UNIT) {
+        disk_ioctl(MSC_LOGICAL_UNIT, CTRL_SYNC, NULL);
+    }
 }

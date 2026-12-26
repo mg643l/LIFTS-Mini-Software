@@ -191,6 +191,8 @@ static FRESULT write_random_row(void) {
 static void initialize_button_and_led(void) {
     gpio_init(FORMAT_BUTTON_PIN);
     gpio_set_dir(FORMAT_BUTTON_PIN, GPIO_IN);
+    gpio_pull_up(FORMAT_BUTTON_PIN);
+    sleep_ms(BUTTON_DEBOUNCE_MS);
     button_raw_high = gpio_get(FORMAT_BUTTON_PIN);
     button_stable_high = button_raw_high;
     button_raw_changed_ms = to_ms_since_boot(get_absolute_time());
@@ -253,11 +255,19 @@ static void blink_success(void) {
 }
 
 int main(void) {
-    if (!usb_init()) {
+    initialize_button_and_led();
+    bool mass_storage_mode = !gpio_get(FORMAT_BUTTON_PIN);
+    if (!usb_init(mass_storage_mode)) {
         panic("TinyUSB initialization failed");
     }
 
-    initialize_button_and_led();
+    if (mass_storage_mode) {
+        while (true) {
+            usb_task();
+            sleep_ms(1);
+        }
+    }
+
     if (!w25q128_init()) {
         report_fatfs_error("Flash initialization", FR_NOT_READY);
     } else {
