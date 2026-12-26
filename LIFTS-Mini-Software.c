@@ -1,8 +1,12 @@
 #include "pico/stdlib.h"
+#include "pico/rand.h"
 #include "hardware/gpio.h"
 #include "ff.h"
 #include "storage/w25q128.h"
 #include "usb/usb.h"
+
+#include <stdio.h>
+#include <string.h>
 
 #define FORMAT_BUTTON_PIN 24
 #define FORMAT_LED_PIN 6
@@ -10,11 +14,179 @@
 #define FORMAT_PRESS_GAP_MS 1000
 #define BUTTON_DEBOUNCE_MS 25
 #define LED_BLINK_HALF_PERIOD_MS 100
+#define FORMAT_SUCCESS_BLINK_COUNT 5
+#define LOG_FILE_COUNT 1000
+#define LOG_INTERVAL_MS 1000
 
 static FATFS format_filesystem;
+static FIL log_file;
+static bool log_file_open;
+static const char *pending_error_operation;
+static FRESULT pending_error_result;
 static bool button_raw_high;
 static bool button_stable_high;
 static uint32_t button_raw_changed_ms;
+
+static void report_fatfs_error(const char *operation, FRESULT result) {
+    if (usb_cdc_connected() &&
+        usb_printf("%s failed (FatFs error %u)\r\n",
+                   operation, (unsigned int)result) >= 0) {
+        return;
+    }
+    pending_error_operation = operation;
+    pending_error_result = result;
+}
+
+static void report_pending_error(void) {
+    if (pending_error_operation != NULL && usb_cdc_connected()) {
+        if (usb_printf("%s failed (FatFs error %u)\r\n",
+                       pending_error_operation,
+                       (unsigned int)pending_error_result) >= 0) {
+            pending_error_operation = NULL;
+        }
+    }
+}
+
+static char uppercase_ascii(char character) {
+    if (character >= 'a' && character <= 'z') {
+        return (char)(character - 'a' + 'A');
+    }
+    return character;
+}
+
+static bool has_csv_extension(const char *filename) {
+    size_t length = strlen(filename);
+    return length >= 4 &&
+           filename[length - 4] == '.' &&
+           uppercase_ascii(filename[length - 3]) == 'C' &&
+           uppercase_ascii(filename[length - 2]) == 'S' &&
+           uppercase_ascii(filename[length - 1]) == 'V';
+}
+
+static void mark_log_number(const char *filename, bool used[LOG_FILE_COUNT]) {
+    if (strlen(filename) != 10 ||
+        uppercase_ascii(filename[0]) != 'L' ||
+        uppercase_ascii(filename[1]) != 'O' ||
+        uppercase_ascii(filename[2]) != 'G' ||
+        uppercase_ascii(filename[6]) != '.' ||
+        uppercase_ascii(filename[7]) != 'C' ||
+        uppercase_ascii(filename[8]) != 'S' ||
+        uppercase_ascii(filename[9]) != 'V' ||
+        filename[3] < '0' || filename[3] > '9' ||
+        filename[4] < '0' || filename[4] > '9' ||
+        filename[5] < '0' || filename[5] > '9') {
+        return;
+    }
+
+    unsigned int number = (unsigned int)(filename[3] - '0') * 100u +
+                          (unsigned int)(filename[4] - '0') * 10u +
+                          (unsigned int)(filename[5] - '0');
+    used[number] = true;
+}
+
+static FRESULT scan_csv_files(bool used[LOG_FILE_COUNT], bool print_names) {
+    DIR directory;
+    FILINFO entry;
+
+    if (used != NULL) {
+        memset(used, 0, sizeof(bool) * LOG_FILE_COUNT);
+    }
+
+    FRESULT result = f_opendir(&directory, "0:/");
+    if (result != FR_OK) {
+        return result;
+    }
+
+    while (true) {
+        result = f_readdir(&directory, &entry);
+        if (result != FR_OK || entry.fname[0] == '\0') {
+            break;
+        }
+        if ((entry.fattrib & AM_DIR) != 0 || !has_csv_extension(entry.fname)) {
+            continue;
+        }
+
+        if (used != NULL) {
+            mark_log_number(entry.fname, used);
+        }
+        if (print_names && usb_printf("%s\r\n", entry.fname) < 0) {
+            result = FR_TIMEOUT;
+            break;
+        }
+    }
+
+    FRESULT close_result = f_closedir(&directory);
+    return result == FR_OK ? close_result : result;
+}
+
+static FRESULT create_log_file(void) {
+    bool used[LOG_FILE_COUNT];
+    FRESULT result = scan_csv_files(used, false);
+    if (result != FR_OK) {
+        return result;
+    }
+
+    char filename[16];
+    for (unsigned int number = 0; number < LOG_FILE_COUNT; ++number) {
+        if (used[number]) {
+            continue;
+        }
+
+        snprintf(filename, sizeof(filename), "0:/LOG%03u.csv", number);
+        result = f_open(&log_file, filename, FA_WRITE | FA_CREATE_NEW);
+        if (result == FR_EXIST) {
+            continue;
+        }
+        if (result != FR_OK) {
+            return result;
+        }
+
+        log_file_open = true;
+        static const char header[] = "random_1,random_2\r\n";
+        UINT bytes_written = 0;
+        result = f_write(&log_file, header, sizeof(header) - 1,
+                         &bytes_written);
+        if (result == FR_OK && bytes_written != sizeof(header) - 1) {
+            result = FR_DISK_ERR;
+        }
+        if (result == FR_OK) {
+            result = f_sync(&log_file);
+        }
+        if (result != FR_OK) {
+            f_close(&log_file);
+            log_file_open = false;
+            return result;
+        }
+        return FR_OK;
+    }
+
+    return FR_DENIED;
+}
+
+static FRESULT start_logging(void) {
+    FRESULT result = f_mount(&format_filesystem, "0:", 1);
+    if (result != FR_OK) {
+        return result;
+    }
+    return create_log_file();
+}
+
+static FRESULT write_random_row(void) {
+    char row[32];
+    int length = snprintf(row, sizeof(row), "%lu,%lu\r\n",
+                          (unsigned long)get_rand_32(),
+                          (unsigned long)get_rand_32());
+    if (length < 0 || (size_t)length >= sizeof(row)) {
+        return FR_INVALID_PARAMETER;
+    }
+
+    UINT bytes_written = 0;
+    FRESULT result = f_write(&log_file, row, (UINT)length, &bytes_written);
+    if (result == FR_OK && bytes_written != (UINT)length) {
+        result = FR_DISK_ERR;
+    }
+    return result == FR_OK ? f_sync(&log_file) : result;
+}
 
 static void initialize_button_and_led(void) {
     gpio_init(FORMAT_BUTTON_PIN);
@@ -72,7 +244,7 @@ static FRESULT format_flash(void) {
 }
 
 static void blink_success(void) {
-    for (int i = 0; i < FORMAT_PRESS_COUNT; ++i) {
+    for (int i = 0; i < FORMAT_SUCCESS_BLINK_COUNT; ++i) {
         gpio_put(FORMAT_LED_PIN, 1);
         sleep_ms(LED_BLINK_HALF_PERIOD_MS);
         gpio_put(FORMAT_LED_PIN, 0);
@@ -86,13 +258,34 @@ int main(void) {
     }
 
     initialize_button_and_led();
-    w25q128_init();
+    if (!w25q128_init()) {
+        report_fatfs_error("Flash initialization", FR_NOT_READY);
+    } else {
+        FRESULT result = start_logging();
+        if (result != FR_OK) {
+            report_fatfs_error("Create log file", result);
+        }
+    }
+
     uint8_t press_count = 0;
     uint32_t last_press_ms = 0;
 
-    absolute_time_t next_read = get_absolute_time();
+    absolute_time_t next_log = make_timeout_time_ms(LOG_INTERVAL_MS);
+    absolute_time_t next_csv_listing = make_timeout_time_ms(LOG_INTERVAL_MS);
     while (true) {
         usb_task();
+        report_pending_error();
+
+        if (time_reached(next_csv_listing)) {
+            next_csv_listing = make_timeout_time_ms(LOG_INTERVAL_MS);
+            if (usb_cdc_connected() &&
+                usb_printf("CSV files on flash:\r\n") >= 0) {
+                FRESULT result = scan_csv_files(NULL, true);
+                if (result != FR_OK && result != FR_TIMEOUT) {
+                    report_fatfs_error("List CSV files", result);
+                }
+            }
+        }
 
         uint32_t now_ms = to_ms_since_boot(get_absolute_time());
         if (press_count > 0 &&
@@ -109,38 +302,53 @@ int main(void) {
 
             if (press_count == FORMAT_PRESS_COUNT) {
                 press_count = 0;
+                gpio_put(FORMAT_LED_PIN, 1);
+                if (log_file_open) {
+                    FRESULT close_result = f_close(&log_file);
+                    log_file_open = false;
+                    if (close_result != FR_OK) {
+                        report_fatfs_error("Close log file", close_result);
+                        gpio_put(FORMAT_LED_PIN, 0);
+                        sleep_ms(1);
+                        continue;
+                    }
+                }
+
                 if (!w25q128_init()) {
                     usb_printf("Format cancelled: W25Q128JV not detected\r\n");
+                    gpio_put(FORMAT_LED_PIN, 0);
                 } else {
                     usb_printf("Formatting flash...\r\n");
                     FRESULT result = format_flash();
                     if (result == FR_OK) {
                         usb_printf("Format complete\r\n");
-                        blink_success();
+                        result = create_log_file();
+                        if (result != FR_OK) {
+                            report_fatfs_error("Create log file", result);
+                            gpio_put(FORMAT_LED_PIN, 0);
+                        } else {
+                            blink_success();
+                        }
                     } else {
                         usb_printf("Format failed (FatFs error %u)\r\n",
                                    (unsigned int)result);
+                        gpio_put(FORMAT_LED_PIN, 0);
                     }
                 }
             }
         }
 
-        if (time_reached(next_read)) {
-            uint8_t id[3];
-            bool id_read = w25q128_read_jedec_id(id);
-
-            if (usb_cdc_connected() && id_read) {
-                const char *match =
-                    id[0] == 0xEF && id[1] == 0x40 && id[2] == 0x18
-                        ? " (W25Q128JV)"
-                        : " (unexpected ID)";
-                usb_printf("JEDEC ID: %02X %02X %02X%s\r\n",
-                           id[0], id[1], id[2], match);
-            } else if (usb_cdc_connected()) {
-                usb_printf("JEDEC ID read failed\r\n");
+        if (log_file_open && time_reached(next_log)) {
+            FRESULT result = write_random_row();
+            if (result != FR_OK) {
+                report_fatfs_error("Write CSV row", result);
+                f_close(&log_file);
+                log_file_open = false;
             }
-
-            next_read = make_timeout_time_ms(1000);
+            next_log = delayed_by_ms(next_log, LOG_INTERVAL_MS);
+            while (time_reached(next_log)) {
+                next_log = delayed_by_ms(next_log, LOG_INTERVAL_MS);
+            }
         }
 
         sleep_ms(1);
