@@ -2,14 +2,13 @@
 
 #include "storage/w25q128.h"
 
-#include "pico/rand.h"
-
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
 /* FatFs volume settings and log limits. */
 #define FAT_VOLUME_LABEL "0:LIFTS MINI"
-#define LOG_MAX_ROWS 100
+#define LOG_MAX_LINES 100
 #define LOG_FILE_COUNT 1000
 
 static FATFS filesystem;
@@ -104,7 +103,7 @@ static FRESULT create_log_file(void) {
 
         log_file_open = true;
         log_row_count = 0;
-        static const char header[] = "random_1,random_2\r\n";
+        static const char header[] = "pressure_pa,temperature_c\r\n";
         UINT bytes_written = 0;
         result = f_write(&log_file, header, sizeof(header) - 1,
                          &bytes_written);
@@ -138,16 +137,32 @@ FRESULT data_logger_start(void) {
     return create_log_file();
 }
 
-FRESULT data_logger_write_random_row(void) {
+FRESULT data_logger_write_sensor_row(const bmp585_data_t *data) {
+    if (data == NULL) {
+        return FR_INVALID_PARAMETER;
+    }
+
     /* Stop adding rows once the configured row limit is reached. */
-    if (!log_file_open || log_row_count >= LOG_MAX_ROWS) {
+    if (!log_file_open || log_row_count >= LOG_MAX_LINES - 1) {
         return FR_OK;
     }
 
-    char row[32];
-    int length = snprintf(row, sizeof(row), "%lu,%lu\r\n",
-                          (unsigned long)(get_rand_32() % 10u + 1u),
-                          (unsigned long)(get_rand_32() % 10u + 1u));
+    uint32_t pressure_centi = (uint32_t)(data->pressure_pa * 100.0f);
+    int32_t temperature_centi =
+        (int32_t)(data->temperature_c * 100.0f);
+    uint32_t temperature_magnitude = temperature_centi < 0
+        ? (uint32_t)(-(int64_t)temperature_centi)
+        : (uint32_t)temperature_centi;
+    const char *temperature_sign = temperature_centi < 0 ? "-" : "";
+
+    char row[64];
+    int length = snprintf(
+        row, sizeof(row), "%lu.%02lu,%s%lu.%02lu\r\n",
+        (unsigned long)(pressure_centi / 100),
+        (unsigned long)(pressure_centi % 100),
+        temperature_sign,
+        (unsigned long)(temperature_magnitude / 100),
+        (unsigned long)(temperature_magnitude % 100));
     if (length < 0 || (size_t)length >= sizeof(row)) {
         return FR_INVALID_PARAMETER;
     }
