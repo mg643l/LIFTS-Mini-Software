@@ -106,7 +106,8 @@ static FRESULT create_log_file(void) {
         log_row_count = 0;
         static const char header[] =
             "timestamp_ms,pressure_pa,temperature_c,magnetic_x_raw,"
-            "magnetic_y_raw,magnetic_z_raw\r\n";
+            "magnetic_y_raw,magnetic_z_raw,imu_temperature_c,gyro_x_dps,"
+            "gyro_y_dps,gyro_z_dps,accel_x_g,accel_y_g,accel_z_g\r\n";
         UINT bytes_written = 0;
         result = f_write(&log_file, header, sizeof(header) - 1,
                          &bytes_written);
@@ -141,8 +142,9 @@ FRESULT data_logger_start(void) {
 }
 
 FRESULT data_logger_write_sensor_row(const bmp585_data_t *bmp_data,
-                                     const lis3mdl_data_t *lis_data) {
-    if (bmp_data == NULL || lis_data == NULL) {
+                                     const lis3mdl_data_t *lis_data,
+                                     const lsm6dso32_data_t *imu_data) {
+    if (bmp_data == NULL || lis_data == NULL || imu_data == NULL) {
         return FR_INVALID_PARAMETER;
     }
 
@@ -159,9 +161,36 @@ FRESULT data_logger_write_sensor_row(const bmp585_data_t *bmp_data,
         : (uint32_t)temperature_centi;
     const char *temperature_sign = temperature_centi < 0 ? "-" : "";
 
-    char row[96];
+    const float imu_values[] = {
+        imu_data->temp_c,
+        imu_data->gx_dps,
+        imu_data->gy_dps,
+        imu_data->gz_dps,
+        imu_data->ax_g,
+        imu_data->ay_g,
+        imu_data->az_g
+    };
+    char formatted_imu_values[sizeof(imu_values) / sizeof(imu_values[0])][16];
+    for (size_t i = 0; i < sizeof(imu_values) / sizeof(imu_values[0]); ++i) {
+        int32_t scaled_value = (int32_t)(imu_values[i] * 100.0f);
+        int64_t magnitude = scaled_value < 0
+            ? -(int64_t)scaled_value
+            : scaled_value;
+        int formatted_length = snprintf(
+            formatted_imu_values[i], sizeof(formatted_imu_values[i]),
+            "%s%lu.%02lu", scaled_value < 0 ? "-" : "",
+            (unsigned long)(magnitude / 100),
+            (unsigned long)(magnitude % 100));
+        if (formatted_length < 0 ||
+            (size_t)formatted_length >= sizeof(formatted_imu_values[i])) {
+            return FR_INVALID_PARAMETER;
+        }
+    }
+
+    char row[192];
     int length = snprintf(
-        row, sizeof(row), "%llu,%lu.%02lu,%s%lu.%02lu,%d,%d,%d\r\n",
+        row, sizeof(row),
+        "%llu,%lu.%02lu,%s%lu.%02lu,%d,%d,%d,%s,%s,%s,%s,%s,%s,%s\r\n",
         (unsigned long long)(time_us_64() / 1000),
         (unsigned long)(pressure_centi / 100),
         (unsigned long)(pressure_centi % 100),
@@ -170,7 +199,14 @@ FRESULT data_logger_write_sensor_row(const bmp585_data_t *bmp_data,
         (unsigned long)(temperature_magnitude % 100),
         (int)lis_data->x,
         (int)lis_data->y,
-        (int)lis_data->z);
+        (int)lis_data->z,
+        formatted_imu_values[0],
+        formatted_imu_values[1],
+        formatted_imu_values[2],
+        formatted_imu_values[3],
+        formatted_imu_values[4],
+        formatted_imu_values[5],
+        formatted_imu_values[6]);
     if (length < 0 || (size_t)length >= sizeof(row)) {
         return FR_INVALID_PARAMETER;
     }

@@ -1,6 +1,7 @@
 #include "board/board.h"
 #include "bmp585/BMP585Sensor.h"
 #include "lis3mdl/LIS3MDLSensor.h"
+#include "lsm6dso32/LSM6DSO32Sensor.h"
 #include "logging/data_logger.h"
 #include "status/status.h"
 #include "storage/format_flash.h"
@@ -16,8 +17,8 @@
 /* Hardware and timing configuration. */
 #define BMP585_CS_PIN 11
 #define LIS3MDL_CS_PIN 5
+#define LSM6DSO32_CS_PIN 3
 #define FLASH_CS_PIN 17
-#define UNUSED_CS_PIN 3
 #define FORMAT_PRESS_COUNT 5
 #define FORMAT_PRESS_GAP_MS 1000
 #define SENSOR_INTERVAL_MS 1000
@@ -27,8 +28,8 @@ static void initialise_chip_select_pins(void) {
     const uint chip_select_pins[] = {
         BMP585_CS_PIN,
         LIS3MDL_CS_PIN,
+        LSM6DSO32_CS_PIN,
         FLASH_CS_PIN,
-        UNUSED_CS_PIN
     };
     for (size_t i = 0; i < count_of(chip_select_pins); ++i) {
         gpio_init(chip_select_pins[i]);
@@ -88,6 +89,15 @@ int main(void) {
         usb_printf("LIS3MDL configuration failed\r\n");
     }
 
+    /* Initialise and configure the LSM6DSO32 for periodic measurements. */
+    lsm6dso32_sensor_t imu;
+    if (!lsm6dso32_sensor_init(&imu, LSM6DSO32_CS_PIN)) {
+        usb_printf("LSM6DSO32 power-up check failed; attempting data reads\r\n");
+    }
+    if (!lsm6dso32_configure(&imu)) {
+        usb_printf("LSM6DSO32 configuration failed\r\n");
+    }
+
     uint8_t press_count = 0;
     uint32_t last_press_ms = 0;
     absolute_time_t next_sensor = get_absolute_time();
@@ -126,12 +136,14 @@ int main(void) {
             }
         }
 
-        /* Read and log both sensor samples at each scheduled interval. */
+        /* Read and log all sensor samples at each scheduled interval. */
         if (time_reached(next_sensor)) {
             bmp585_data_t bmp_data;
             lis3mdl_data_t lis_data;
+            lsm6dso32_data_t imu_data;
             bool bmp_ok = bmp585_read_data(&sensor, &bmp_data);
             bool lis_ok = lis3mdl_read_data(&magnetometer, &lis_data);
+            bool imu_ok = lsm6dso32_read_data(&imu, &imu_data);
 
             if (!bmp_ok) {
                 usb_printf("BMP585 data read failed\r\n");
@@ -139,10 +151,13 @@ int main(void) {
             if (!lis_ok) {
                 usb_printf("LIS3MDL data read failed\r\n");
             }
+            if (!imu_ok) {
+                usb_printf("LSM6DSO32 data read failed\r\n");
+            }
 
-            if (bmp_ok && lis_ok && data_logger_is_open()) {
-                FRESULT result =
-                    data_logger_write_sensor_row(&bmp_data, &lis_data);
+            if (bmp_ok && lis_ok && imu_ok && data_logger_is_open()) {
+                FRESULT result = data_logger_write_sensor_row(
+                    &bmp_data, &lis_data, &imu_data);
                 if (result != FR_OK) {
                     status_report_fatfs_error("Write CSV row", result);
                     data_logger_close();
