@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 
+#include "board/spi_bus.h"
 #include "hardware/gpio.h"
 #include "hardware/spi.h"
 #include "pico/stdlib.h"
@@ -24,6 +25,7 @@
 
 static void cs_select(const lis3mdl_sensor_t *sensor)
 {
+    spi_bus_lock();
     __asm volatile("nop \n nop \n nop");
     gpio_put(sensor->cs_pin, 0);
     __asm volatile("nop \n nop \n nop");
@@ -34,6 +36,7 @@ static void cs_deselect(const lis3mdl_sensor_t *sensor)
     __asm volatile("nop \n nop \n nop");
     gpio_put(sensor->cs_pin, 1);
     __asm volatile("nop \n nop \n nop");
+    spi_bus_unlock();
 }
 
 bool lis3mdl_sensor_init(lis3mdl_sensor_t *sensor, unsigned int cs_pin)

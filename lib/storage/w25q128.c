@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "board/spi_bus.h"
 #include "hardware/gpio.h"
 #include "hardware/spi.h"
 #include "pico/stdlib.h"
@@ -30,11 +31,13 @@ static bool cs_pin_configured;
 static unsigned int flash_cs_pin;
 
 static void flash_select(void) {
+    spi_bus_lock();
     gpio_put(flash_cs_pin, 0);
 }
 
 static void flash_deselect(void) {
     gpio_put(flash_cs_pin, 1);
+    spi_bus_unlock();
 }
 
 /* Perform a SPI write, read, or combined transfer. */

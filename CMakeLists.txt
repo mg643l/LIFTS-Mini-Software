@@ -38,6 +38,7 @@ pico_sdk_init()
 add_executable(LIFTS-Mini-Software
         LIFTS-Mini-Software.c
         lib/board/board.c
+        lib/board/spi_bus.c
         lib/logging/data_logger.c
         lib/status/status.c
         lib/storage/format_flash.c
@@ -64,7 +65,8 @@ target_link_libraries(LIFTS-Mini-Software
         pico_stdlib)
 target_link_libraries(LIFTS-Mini-Software
         tinyusb_device
-        hardware_spi)
+        hardware_spi
+        pico_multicore)
 target_link_libraries(LIFTS-Mini-Software
         pico_rand)
 

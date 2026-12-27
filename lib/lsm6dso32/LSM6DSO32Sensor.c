@@ -1,4 +1,5 @@
 #include "lsm6dso32/LSM6DSO32Sensor.h"
+#include "board/spi_bus.h"
 #include "hardware/gpio.h"
 #include "hardware/spi.h"
 #include "pico/stdlib.h"
@@ -21,6 +22,7 @@
 
 static void cs_select(const lsm6dso32_sensor_t *sensor)
 {
+    spi_bus_lock();
     __asm volatile("nop \n nop \n nop");
     gpio_put(sensor->cs_pin, 0);
     __asm volatile("nop \n nop \n nop");
@@ -31,6 +33,7 @@ static void cs_deselect(const lsm6dso32_sensor_t *sensor)
     __asm volatile("nop \n nop \n nop");
     gpio_put(sensor->cs_pin, 1);
     __asm volatile("nop \n nop \n nop");
+    spi_bus_unlock();
 }
 
 bool lsm6dso32_sensor_init(lsm6dso32_sensor_t *sensor, unsigned int cs_pin)

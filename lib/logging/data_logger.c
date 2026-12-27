@@ -1,6 +1,5 @@
 #include "logging/data_logger.h"
 
-#include "pico/time.h"
 #include "storage/w25q128.h"
 
 #include <math.h>
@@ -142,7 +141,8 @@ FRESULT data_logger_start(void) {
     return create_log_file();
 }
 
-FRESULT data_logger_write_sensor_row(const bmp585_data_t *bmp_data,
+FRESULT data_logger_write_sensor_row(uint64_t timestamp_ms,
+                                     const bmp585_data_t *bmp_data,
                                      const lis3mdl_data_t *lis_data,
                                      const lsm6dso32_data_t *imu_data) {
     if (bmp_data == NULL || lis_data == NULL || imu_data == NULL) {
@@ -221,7 +221,7 @@ FRESULT data_logger_write_sensor_row(const bmp585_data_t *bmp_data,
     int length = snprintf(
         row, sizeof(row),
         "%llu,%lu.%02lu,%s%lu.%02lu,%s%lu.%02lu,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\r\n",
-        (unsigned long long)(time_us_64() / 1000),
+        (unsigned long long)timestamp_ms,
         (unsigned long)(pressure_centi / 100),
         (unsigned long)(pressure_centi % 100),
         altitude_sign,

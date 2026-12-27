@@ -1,5 +1,6 @@
 #include "bmp585/BMP585Sensor.h"
 
+#include "board/spi_bus.h"
 #include "hardware/gpio.h"
 #include "hardware/spi.h"
 #include "pico/stdlib.h"
@@ -22,6 +23,7 @@
 #define BMP585_INT_STATUS_POR_MASK (1u << 4)
 
 static void cs_select(const bmp585_sensor_t *sensor) {
+    spi_bus_lock();
     __asm volatile("nop \n nop \n nop");
     gpio_put(sensor->cs_pin, 0);
     __asm volatile("nop \n nop \n nop");
@@ -31,6 +33,7 @@ static void cs_deselect(const bmp585_sensor_t *sensor) {
     __asm volatile("nop \n nop \n nop");
     gpio_put(sensor->cs_pin, 1);
     __asm volatile("nop \n nop \n nop");
+    spi_bus_unlock();
 }
 
 bool bmp585_read_register(const bmp585_sensor_t *sensor, uint8_t reg_addr,

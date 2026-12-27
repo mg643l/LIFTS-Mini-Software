@@ -7,11 +7,13 @@
 #include "ff.h"
 
 #include <stdbool.h>
+#include <stdint.h>
 
 /* Mount the filesystem and create a new log file. */
 FRESULT data_logger_start(void);
 /* Append one timestamped row for all sensors when the log has room. */
-FRESULT data_logger_write_sensor_row(const bmp585_data_t *bmp_data,
+FRESULT data_logger_write_sensor_row(uint64_t timestamp_ms,
+                                     const bmp585_data_t *bmp_data,
                                      const lis3mdl_data_t *lis_data,
                                      const lsm6dso32_data_t *imu_data);
 /* Flush and close the active log file. */
