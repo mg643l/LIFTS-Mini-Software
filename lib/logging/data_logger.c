@@ -1,5 +1,6 @@
 #include "logging/data_logger.h"
 
+#include "diskio.h"
 #include "storage/w25q128.h"
 
 #include <math.h>
@@ -11,11 +12,54 @@
 #define FAT_VOLUME_LABEL "0:LIFTS MINI"
 #define LOG_FILE_COUNT 1000
 #define LOG_SYNC_INTERVAL_ROWS 50
+#define MAX_USED_CAPACITY_PERCENT 99
 
 static FATFS filesystem;
 static FIL log_file;
 static bool log_file_open;
+static bool log_storage_full;
 static uint8_t log_rows_since_sync;
+
+static FRESULT storage_capacity_is_full(bool *is_full) {
+    DWORD free_clusters = 0;
+    FATFS *mounted_filesystem = NULL;
+    FRESULT result = f_getfree("0:", &free_clusters, &mounted_filesystem);
+    if (result != FR_OK) {
+        return result;
+    }
+
+    LBA_t sector_count = 0;
+    WORD sector_size = 0;
+    if (mounted_filesystem == NULL ||
+        disk_ioctl(0, GET_SECTOR_COUNT, &sector_count) != RES_OK ||
+        disk_ioctl(0, GET_SECTOR_SIZE, &sector_size) != RES_OK) {
+        return FR_DISK_ERR;
+    }
+
+    uint64_t total_bytes = (uint64_t)sector_count * sector_size;
+    uint64_t free_bytes = (uint64_t)free_clusters *
+                          mounted_filesystem->csize * sector_size;
+    uint64_t used_bytes = free_bytes < total_bytes
+                              ? total_bytes - free_bytes
+                              : 0u;
+    *is_full = total_bytes == 0u ||
+               used_bytes * 100u >=
+                   total_bytes * MAX_USED_CAPACITY_PERCENT;
+    return FR_OK;
+}
+
+static FRESULT stop_if_storage_full(void) {
+    bool is_full = false;
+    FRESULT result = storage_capacity_is_full(&is_full);
+    if (result != FR_OK) {
+        return result;
+    }
+    if (is_full) {
+        log_storage_full = true;
+        return FR_DENIED;
+    }
+    return FR_OK;
+}
 
 /* Convert an ASCII character to upper case. */
 static char uppercase_ascii(char character) {
@@ -93,6 +137,11 @@ static FRESULT create_log_file(void) {
             continue;
         }
 
+        result = stop_if_storage_full();
+        if (result != FR_OK) {
+            return result;
+        }
+
         snprintf(filename, sizeof(filename), "0:/LOG%03u.csv", number);
         result = f_open(&log_file, filename, FA_WRITE | FA_CREATE_NEW);
         if (result == FR_EXIST) {
@@ -130,6 +179,7 @@ static FRESULT create_log_file(void) {
 
 FRESULT data_logger_start(void) {
     /* Mount the volume, apply the label, and open the first free log name. */
+    log_storage_full = false;
     FRESULT result = f_mount(&filesystem, "0:", 1);
     if (result != FR_OK) {
         return result;
@@ -151,6 +201,11 @@ FRESULT data_logger_write_sensor_row(uint64_t timestamp_ms,
 
     if (!log_file_open) {
         return FR_OK;
+    }
+
+    FRESULT result = stop_if_storage_full();
+    if (result != FR_OK) {
+        return result;
     }
 
     uint32_t pressure_centi = (uint32_t)(bmp_data->pressure_pa * 100.0f);
@@ -245,7 +300,7 @@ FRESULT data_logger_write_sensor_row(uint64_t timestamp_ms,
     }
 
     UINT bytes_written = 0;
-    FRESULT result = f_write(&log_file, row, (UINT)length, &bytes_written);
+    result = f_write(&log_file, row, (UINT)length, &bytes_written);
     if (result == FR_OK && bytes_written != (UINT)length) {
         result = FR_DISK_ERR;
     }
@@ -257,6 +312,9 @@ FRESULT data_logger_write_sensor_row(uint64_t timestamp_ms,
                 log_rows_since_sync = 0;
             }
         }
+    }
+    if (result == FR_OK) {
+        result = stop_if_storage_full();
     }
     return result;
 }
@@ -304,4 +362,8 @@ FRESULT data_logger_format(void) {
 
 bool data_logger_is_open(void) {
     return log_file_open;
+}
+
+bool data_logger_is_full(void) {
+    return log_storage_full;
 }

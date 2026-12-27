@@ -39,7 +39,12 @@ void format_flash(void) {
         usb_printf("Format complete\r\n");
         result = data_logger_start();
         if (result != FR_OK) {
-            status_report_fatfs_error("Create log file", result);
+            if (data_logger_is_full()) {
+                status_report_error(
+                    "Flash is full (99% capacity); logging stopped");
+            } else {
+                status_report_fatfs_error("Create log file", result);
+            }
             board_led_set(false);
         } else if (!status_has_error()) {
             board_success_blink();

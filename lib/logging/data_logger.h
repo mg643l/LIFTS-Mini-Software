@@ -22,5 +22,7 @@ FRESULT data_logger_close(void);
 FRESULT data_logger_format(void);
 /* Return whether a log file is currently open. */
 bool data_logger_is_open(void);
+/* Return whether the flash volume has reached the logging capacity limit. */
+bool data_logger_is_full(void);
 
 #endif

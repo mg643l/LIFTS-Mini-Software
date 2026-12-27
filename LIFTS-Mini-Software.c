@@ -119,7 +119,12 @@ int main(void) {
     } else {
         FRESULT result = data_logger_start();
         if (result != FR_OK) {
-            status_report_fatfs_error("Start logging", result);
+            if (data_logger_is_full()) {
+                status_report_error(
+                    "Flash is full (99% capacity); logging stopped");
+            } else {
+                status_report_fatfs_error("Start logging", result);
+            }
         }
     }
 
@@ -208,7 +213,12 @@ int main(void) {
                     sample.timestamp_ms, &sample.bmp_data, &sample.lis_data,
                     &sample.imu_data);
                 if (result != FR_OK) {
-                    status_report_fatfs_error("Write CSV row", result);
+                    if (data_logger_is_full()) {
+                        status_report_error(
+                            "Flash is full (99% capacity); logging stopped");
+                    } else {
+                        status_report_fatfs_error("Write CSV row", result);
+                    }
                     data_logger_close();
                 }
             }
