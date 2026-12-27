@@ -3,6 +3,7 @@
 #include "pico/time.h"
 #include "storage/w25q128.h"
 
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -105,7 +106,7 @@ static FRESULT create_log_file(void) {
         log_file_open = true;
         log_row_count = 0;
         static const char header[] =
-            "timestamp_ms,pressure_pa,temperature_c,magnetic_x_t,"
+            "timestamp_ms,pressure_pa,altitude_m,temperature_c,magnetic_x_t,"
             "magnetic_y_t,magnetic_z_t,imu_temperature_c,gyro_x_dps,"
             "gyro_y_dps,gyro_z_dps,accel_x_g,accel_y_g,accel_z_g\r\n";
         UINT bytes_written = 0;
@@ -154,6 +155,14 @@ FRESULT data_logger_write_sensor_row(const bmp585_data_t *bmp_data,
     }
 
     uint32_t pressure_centi = (uint32_t)(bmp_data->pressure_pa * 100.0f);
+    int32_t altitude_centi = (int32_t)(
+        44330.77f *
+        (1.0f - powf(bmp_data->pressure_pa / 101325.0f, 0.190263f)) *
+        100.0f);
+    uint32_t altitude_magnitude = altitude_centi < 0
+        ? (uint32_t)(-(int64_t)altitude_centi)
+        : (uint32_t)altitude_centi;
+    const char *altitude_sign = altitude_centi < 0 ? "-" : "";
     int32_t temperature_centi =
         (int32_t)(bmp_data->temperature_c * 100.0f);
     uint32_t temperature_magnitude = temperature_centi < 0
@@ -212,10 +221,13 @@ FRESULT data_logger_write_sensor_row(const bmp585_data_t *bmp_data,
     char row[192];
     int length = snprintf(
         row, sizeof(row),
-        "%llu,%lu.%02lu,%s%lu.%02lu,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\r\n",
+        "%llu,%lu.%02lu,%s%lu.%02lu,%s%lu.%02lu,%s,%s,%s,%s,%s,%s,%s,%s,%s\r\n",
         (unsigned long long)(time_us_64() / 1000),
         (unsigned long)(pressure_centi / 100),
         (unsigned long)(pressure_centi % 100),
+        altitude_sign,
+        (unsigned long)(altitude_magnitude / 100),
+        (unsigned long)(altitude_magnitude % 100),
         temperature_sign,
         (unsigned long)(temperature_magnitude / 100),
         (unsigned long)(temperature_magnitude % 100),
