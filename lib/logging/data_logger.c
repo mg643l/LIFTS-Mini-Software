@@ -105,8 +105,8 @@ static FRESULT create_log_file(void) {
         log_file_open = true;
         log_row_count = 0;
         static const char header[] =
-            "timestamp_ms,pressure_pa,temperature_c,magnetic_x_raw,"
-            "magnetic_y_raw,magnetic_z_raw,imu_temperature_c,gyro_x_dps,"
+            "timestamp_ms,pressure_pa,temperature_c,magnetic_x_t,"
+            "magnetic_y_t,magnetic_z_t,imu_temperature_c,gyro_x_dps,"
             "gyro_y_dps,gyro_z_dps,accel_x_g,accel_y_g,accel_z_g\r\n";
         UINT bytes_written = 0;
         result = f_write(&log_file, header, sizeof(header) - 1,
@@ -161,6 +161,28 @@ FRESULT data_logger_write_sensor_row(const bmp585_data_t *bmp_data,
         : (uint32_t)temperature_centi;
     const char *temperature_sign = temperature_centi < 0 ? "-" : "";
 
+    const float magnetic_values[] = {
+        lis_data->x,
+        lis_data->y,
+        lis_data->z
+    };
+    char formatted_magnetic_values[sizeof(magnetic_values) / sizeof(magnetic_values[0])][16];
+    for (size_t i = 0; i < sizeof(magnetic_values) / sizeof(magnetic_values[0]); ++i) {
+        int64_t scaled_value = (int64_t)(magnetic_values[i] * 100000000.0f);
+        int64_t magnitude = scaled_value < 0
+            ? -(scaled_value)
+            : scaled_value;
+        int formatted_length = snprintf(
+            formatted_magnetic_values[i], sizeof(formatted_magnetic_values[i]),
+            "%s%llu.%08llu", scaled_value < 0 ? "-" : "",
+            (unsigned long long)(magnitude / 100000000),
+            (unsigned long long)(magnitude % 100000000));
+        if (formatted_length < 0 ||
+            (size_t)formatted_length >= sizeof(formatted_magnetic_values[i])) {
+            return FR_INVALID_PARAMETER;
+        }
+    }
+
     const float imu_values[] = {
         imu_data->temp_c,
         imu_data->gx_dps,
@@ -190,16 +212,16 @@ FRESULT data_logger_write_sensor_row(const bmp585_data_t *bmp_data,
     char row[192];
     int length = snprintf(
         row, sizeof(row),
-        "%llu,%lu.%02lu,%s%lu.%02lu,%d,%d,%d,%s,%s,%s,%s,%s,%s,%s\r\n",
+        "%llu,%lu.%02lu,%s%lu.%02lu,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\r\n",
         (unsigned long long)(time_us_64() / 1000),
         (unsigned long)(pressure_centi / 100),
         (unsigned long)(pressure_centi % 100),
         temperature_sign,
         (unsigned long)(temperature_magnitude / 100),
         (unsigned long)(temperature_magnitude % 100),
-        (int)lis_data->x,
-        (int)lis_data->y,
-        (int)lis_data->z,
+        formatted_magnetic_values[0],
+        formatted_magnetic_values[1],
+        formatted_magnetic_values[2],
         formatted_imu_values[0],
         formatted_imu_values[1],
         formatted_imu_values[2],

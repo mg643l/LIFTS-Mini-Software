@@ -20,6 +20,7 @@
 #define LIS3MDL_SPI_READ_MASK 0x80
 #define LIS3MDL_SPI_WRITE_MASK 0x3F
 #define LIS3MDL_SPI_AUTO_INCREMENT_MASK 0x40
+#define LIS3MDL_TESLA_PER_LSB ((100.0f / 6842.0f) / 1000000.0f)
 
 static void cs_select(const lis3mdl_sensor_t *sensor)
 {
@@ -155,9 +156,13 @@ bool lis3mdl_read_data(const lis3mdl_sensor_t *sensor, lis3mdl_data_t *out_data)
         return false;
     }
 
-    out_data->x = (int16_t)((uint16_t)rx[2] << 8 | rx[1]);
-    out_data->y = (int16_t)((uint16_t)rx[4] << 8 | rx[3]);
-    out_data->z = (int16_t)((uint16_t)rx[6] << 8 | rx[5]);
+    const int16_t raw_x = (int16_t)((uint16_t)rx[2] << 8 | rx[1]);
+    const int16_t raw_y = (int16_t)((uint16_t)rx[4] << 8 | rx[3]);
+    const int16_t raw_z = (int16_t)((uint16_t)rx[6] << 8 | rx[5]);
+
+    out_data->x = (float)raw_x * LIS3MDL_TESLA_PER_LSB;
+    out_data->y = (float)raw_y * LIS3MDL_TESLA_PER_LSB;
+    out_data->z = (float)raw_z * LIS3MDL_TESLA_PER_LSB;
 
     return true;
 }
