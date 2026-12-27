@@ -3,20 +3,41 @@
 #include "hardware/gpio.h"
 #include "pico/stdlib.h"
 
+#include <stdatomic.h>
+
 /* Format button and LED configuration. */
 #define FORMAT_BUTTON_PIN 24
 #define FORMAT_LED_PIN 6
 #define BUTTON_DEBOUNCE_MS 25
+#define BUTTON_DEBOUNCE_US (BUTTON_DEBOUNCE_MS * 1000u)
 #define ERROR_LED_HALF_PERIOD_MS 500
 #define SUCCESS_LED_BLINK_HALF_PERIOD_MS 100
 #define FORMAT_SUCCESS_BLINK_COUNT 5
 
 /* Debounced format button and LED state. */
-static bool button_raw_high;
-static bool button_stable_high;
-static uint32_t button_raw_changed_ms;
+static atomic_uint pending_button_presses = ATOMIC_VAR_INIT(0);
+static uint32_t last_button_press_us;
+static bool have_last_button_press;
 static bool error_led_on;
 static uint32_t error_led_changed_ms;
+
+static void format_button_gpio_callback(uint gpio, uint32_t events) {
+    if (gpio != FORMAT_BUTTON_PIN ||
+        (events & GPIO_IRQ_EDGE_FALL) == 0) {
+        return;
+    }
+
+    uint32_t now_us = time_us_32();
+    if (have_last_button_press &&
+        (uint32_t)(now_us - last_button_press_us) < BUTTON_DEBOUNCE_US) {
+        return;
+    }
+
+    last_button_press_us = now_us;
+    have_last_button_press = true;
+    atomic_fetch_add_explicit(&pending_button_presses, 1,
+                              memory_order_relaxed);
+}
 
 void board_initialise(void) {
     /* Configure and settle the format button before reading its state. */
@@ -24,9 +45,8 @@ void board_initialise(void) {
     gpio_set_dir(FORMAT_BUTTON_PIN, GPIO_IN);
     gpio_pull_up(FORMAT_BUTTON_PIN);
     sleep_ms(BUTTON_DEBOUNCE_MS);
-    button_raw_high = gpio_get(FORMAT_BUTTON_PIN);
-    button_stable_high = button_raw_high;
-    button_raw_changed_ms = board_now_ms();
+    gpio_set_irq_enabled_with_callback(FORMAT_BUTTON_PIN, GPIO_IRQ_EDGE_FALL,
+                                       true, format_button_gpio_callback);
 
     gpio_init(FORMAT_LED_PIN);
     gpio_put(FORMAT_LED_PIN, 0);
@@ -37,18 +57,13 @@ bool board_format_mode_active(void) {
     return !gpio_get(FORMAT_BUTTON_PIN);
 }
 
-bool board_format_button_pressed(uint32_t now_ms) {
-    /* Restart the debounce timer whenever the raw input changes. */
-    bool raw_high = gpio_get(FORMAT_BUTTON_PIN);
-    if (raw_high != button_raw_high) {
-        button_raw_high = raw_high;
-        button_raw_changed_ms = now_ms;
-    }
-
-    if (raw_high != button_stable_high &&
-        (uint32_t)(now_ms - button_raw_changed_ms) >= BUTTON_DEBOUNCE_MS) {
-        button_stable_high = raw_high;
-        return !button_stable_high;
+bool board_format_button_pressed(void) {
+    unsigned int pending =
+        atomic_load_explicit(&pending_button_presses, memory_order_relaxed);
+    if (pending > 0) {
+        atomic_fetch_sub_explicit(&pending_button_presses, 1,
+                                  memory_order_relaxed);
+        return true;
     }
     return false;
 }

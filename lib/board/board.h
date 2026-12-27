@@ -9,7 +9,7 @@ void board_initialise(void);
 /* True when the format button is held during startup. */
 bool board_format_mode_active(void);
 /* Detect one debounced format button press. */
-bool board_format_button_pressed(uint32_t now_ms);
+bool board_format_button_pressed(void);
 /* Return the monotonic system time in milliseconds. */
 uint32_t board_now_ms(void);
 /* Set the status LED directly. */

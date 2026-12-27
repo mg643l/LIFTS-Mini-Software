@@ -27,7 +27,7 @@
 #define FORMAT_PRESS_GAP_MS 1000
 #define SENSOR_INTERVAL_MS 10
 #define STATUS_INTERVAL_MS 5000
-#define SENSOR_QUEUE_CAPACITY 128
+#define SENSOR_QUEUE_CAPACITY 512
 
 typedef struct {
     uint64_t timestamp_ms;
@@ -158,6 +158,28 @@ int main(void) {
     /* Service USB, status reporting, button input, and sensor sampling. */
     while (true) {
         usb_task();
+
+        uint32_t now_ms = board_now_ms();
+        /* Discard an incomplete format-button sequence after a timeout. */
+        if (press_count > 0 &&
+            (uint32_t)(now_ms - last_press_ms) > FORMAT_PRESS_GAP_MS) {
+            press_count = 0;
+        }
+
+        /* A complete press sequence requests flash formatting. */
+        if (board_format_button_pressed()) {
+            press_count++;
+            last_press_ms = now_ms;
+            usb_printf("Format gesture: %u/%u\r\n",
+                       (unsigned int)press_count,
+                       (unsigned int)FORMAT_PRESS_COUNT);
+
+            if (press_count == FORMAT_PRESS_COUNT) {
+                press_count = 0;
+                format_flash();
+            }
+        }
+
         status_report_pending();
 
         if (time_reached(next_status)) {
@@ -165,11 +187,12 @@ int main(void) {
             status_print();
         }
 
-        uint32_t now_ms = board_now_ms();
         board_error_led_update(status_has_error(), now_ms);
 
         sensor_sample_t sample;
-        if (queue_try_remove(&sensor_sample_queue, &sample)) {
+        bool sample_processed =
+            queue_try_remove(&sensor_sample_queue, &sample);
+        if (sample_processed) {
             if ((sample.error_flags & SENSOR_ERROR_BMP) != 0) {
                 usb_printf("BMP585 data read failed\r\n");
             }
@@ -194,27 +217,9 @@ int main(void) {
             status_report_error("Sensor sample queue overflow; samples were dropped");
         }
 
-        /* Discard an incomplete format-button sequence after a timeout. */
-        if (press_count > 0 &&
-            (uint32_t)(now_ms - last_press_ms) > FORMAT_PRESS_GAP_MS) {
-            press_count = 0;
+        if (!sample_processed) {
+            board_sleep_ms(1);
         }
-
-        /* A complete press sequence requests flash formatting. */
-        if (board_format_button_pressed(now_ms)) {
-            press_count++;
-            last_press_ms = now_ms;
-            usb_printf("Format gesture: %u/%u\r\n",
-                       (unsigned int)press_count,
-                       (unsigned int)FORMAT_PRESS_COUNT);
-
-            if (press_count == FORMAT_PRESS_COUNT) {
-                press_count = 0;
-                format_flash();
-            }
-        }
-
-        board_sleep_ms(1);
     }
 
     return 0;

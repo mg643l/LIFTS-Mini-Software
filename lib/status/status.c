@@ -1,8 +1,12 @@
 #include "status/status.h"
 
+#include "storage/w25q128.h"
 #include "usb/usb.h"
 
+#include "ff.h"
+
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 
 static char last_error_message[96];
@@ -39,9 +43,36 @@ void status_report_pending(void) {
 
 void status_print(void) {
     if (usb_cdc_connected()) {
-        usb_printf("%s\r\n", error_occurred
-                                 ? last_error_message
-                                 : "All systems okay");
+        DWORD free_clusters = 0;
+        FATFS *filesystem = NULL;
+        FRESULT result = f_getfree("0:", &free_clusters, &filesystem);
+
+        if (result != FR_OK || filesystem == NULL) {
+            usb_printf("%s; Flash usage unavailable\r\n",
+                       error_occurred ? last_error_message
+                                      : "All systems okay");
+            return;
+        }
+
+        const uint32_t sector_size = 512u;
+        const uint32_t max_bytes = W25Q128_CAPACITY_BYTES;
+        const uint64_t free_bytes =
+            (uint64_t)free_clusters * filesystem->csize * sector_size;
+        const uint64_t used_bytes =
+            free_bytes < max_bytes
+                ? (uint64_t)max_bytes - free_bytes
+                : 0u;
+        const uint32_t max_kb = max_bytes / 1024u;
+        const uint32_t used_kb = (uint32_t)((used_bytes + 512u) / 1024u);
+        const uint32_t percentage =
+            max_kb == 0u ? 0u : (used_kb * 100u) / max_kb;
+
+        usb_printf("%s; Flash %lu KB / %lu KB (%lu%%)\r\n",
+                   error_occurred ? last_error_message
+                                  : "All systems okay",
+                   (unsigned long)used_kb,
+                   (unsigned long)max_kb,
+                   (unsigned long)percentage);
     }
 }
 
