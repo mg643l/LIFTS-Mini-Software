@@ -103,9 +103,6 @@ bool bmp585_sensor_init(bmp585_sensor_t *sensor, unsigned int cs_pin) {
     }
 
     sensor->cs_pin = cs_pin;
-    gpio_init(sensor->cs_pin);
-    gpio_put(sensor->cs_pin, 1);
-    gpio_set_dir(sensor->cs_pin, GPIO_OUT);
 
     const uint8_t dummy_tx[2] = {0x00, 0x00};
     uint8_t dummy_rx[2] = {0};

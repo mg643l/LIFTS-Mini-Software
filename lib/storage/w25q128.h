@@ -9,6 +9,8 @@
 #define W25Q128_SECTOR_SIZE 4096u
 #define W25Q128_PAGE_SIZE 256u
 
+/* Set the chip-select pin configured by the application. */
+void w25q128_set_cs_pin(unsigned int cs_pin);
 /* Initialise the SPI interface and verify that the flash is present. */
 bool w25q128_initialise(void);
 /* Read the three-byte JEDEC manufacturer identifier. */

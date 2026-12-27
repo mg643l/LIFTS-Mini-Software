@@ -11,7 +11,6 @@
 #define FLASH_SCK_PIN 22
 #define FLASH_MISO_PIN 20
 #define FLASH_MOSI_PIN 19
-#define FLASH_CS_PIN 17
 #define FLASH_SPI_HZ 8000000u
 
 #define FLASH_CMD_READ_ID 0x9F
@@ -27,13 +26,15 @@
 
 /* Cache whether the SPI peripheral has already been configured. */
 static bool spi_configured;
+static bool cs_pin_configured;
+static unsigned int flash_cs_pin;
 
 static void flash_select(void) {
-    gpio_put(FLASH_CS_PIN, 0);
+    gpio_put(flash_cs_pin, 0);
 }
 
 static void flash_deselect(void) {
-    gpio_put(FLASH_CS_PIN, 1);
+    gpio_put(flash_cs_pin, 1);
 }
 
 /* Perform a SPI write, read, or combined transfer. */
@@ -105,19 +106,17 @@ bool w25q128_read_jedec_id(uint8_t id[3]) {
     return ok;
 }
 
+void w25q128_set_cs_pin(unsigned int cs_pin) {
+    flash_cs_pin = cs_pin;
+    cs_pin_configured = true;
+}
+
 bool w25q128_initialise(void) {
+    if (!cs_pin_configured) {
+        return false;
+    }
+
     if (!spi_configured) {
-        const uint chip_select_pins[] = {3, 5, 11};
-        for (size_t i = 0; i < count_of(chip_select_pins); ++i) {
-            gpio_init(chip_select_pins[i]);
-            gpio_put(chip_select_pins[i], 1);
-            gpio_set_dir(chip_select_pins[i], GPIO_OUT);
-        }
-
-        gpio_init(FLASH_CS_PIN);
-        gpio_put(FLASH_CS_PIN, 1);
-        gpio_set_dir(FLASH_CS_PIN, GPIO_OUT);
-
         spi_init(FLASH_SPI, FLASH_SPI_HZ);
         spi_set_format(FLASH_SPI, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
         gpio_set_function(FLASH_SCK_PIN, GPIO_FUNC_SPI);

@@ -105,7 +105,8 @@ static FRESULT create_log_file(void) {
         log_file_open = true;
         log_row_count = 0;
         static const char header[] =
-            "timestamp_ms,pressure_pa,temperature_c\r\n";
+            "timestamp_ms,pressure_pa,temperature_c,magnetic_x_raw,"
+            "magnetic_y_raw,magnetic_z_raw\r\n";
         UINT bytes_written = 0;
         result = f_write(&log_file, header, sizeof(header) - 1,
                          &bytes_written);
@@ -139,8 +140,9 @@ FRESULT data_logger_start(void) {
     return create_log_file();
 }
 
-FRESULT data_logger_write_sensor_row(const bmp585_data_t *data) {
-    if (data == NULL) {
+FRESULT data_logger_write_sensor_row(const bmp585_data_t *bmp_data,
+                                     const lis3mdl_data_t *lis_data) {
+    if (bmp_data == NULL || lis_data == NULL) {
         return FR_INVALID_PARAMETER;
     }
 
@@ -149,23 +151,26 @@ FRESULT data_logger_write_sensor_row(const bmp585_data_t *data) {
         return FR_OK;
     }
 
-    uint32_t pressure_centi = (uint32_t)(data->pressure_pa * 100.0f);
+    uint32_t pressure_centi = (uint32_t)(bmp_data->pressure_pa * 100.0f);
     int32_t temperature_centi =
-        (int32_t)(data->temperature_c * 100.0f);
+        (int32_t)(bmp_data->temperature_c * 100.0f);
     uint32_t temperature_magnitude = temperature_centi < 0
         ? (uint32_t)(-(int64_t)temperature_centi)
         : (uint32_t)temperature_centi;
     const char *temperature_sign = temperature_centi < 0 ? "-" : "";
 
-    char row[64];
+    char row[96];
     int length = snprintf(
-        row, sizeof(row), "%llu,%lu.%02lu,%s%lu.%02lu\r\n",
+        row, sizeof(row), "%llu,%lu.%02lu,%s%lu.%02lu,%d,%d,%d\r\n",
         (unsigned long long)(time_us_64() / 1000),
         (unsigned long)(pressure_centi / 100),
         (unsigned long)(pressure_centi % 100),
         temperature_sign,
         (unsigned long)(temperature_magnitude / 100),
-        (unsigned long)(temperature_magnitude % 100));
+        (unsigned long)(temperature_magnitude % 100),
+        (int)lis_data->x,
+        (int)lis_data->y,
+        (int)lis_data->z);
     if (length < 0 || (size_t)length >= sizeof(row)) {
         return FR_INVALID_PARAMETER;
     }

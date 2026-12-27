@@ -1,5 +1,6 @@
 #include "board/board.h"
 #include "bmp585/BMP585Sensor.h"
+#include "lis3mdl/LIS3MDLSensor.h"
 #include "logging/data_logger.h"
 #include "status/status.h"
 #include "storage/format_flash.h"
@@ -7,20 +8,40 @@
 #include "usb/usb.h"
 
 #include "ff.h"
+#include "hardware/gpio.h"
 #include "pico/stdlib.h"
 
 #include <stdint.h>
 
 /* Hardware and timing configuration. */
 #define BMP585_CS_PIN 11
+#define LIS3MDL_CS_PIN 5
+#define FLASH_CS_PIN 17
+#define UNUSED_CS_PIN 3
 #define FORMAT_PRESS_COUNT 5
 #define FORMAT_PRESS_GAP_MS 1000
 #define SENSOR_INTERVAL_MS 1000
 #define STATUS_INTERVAL_MS 5000
 
+static void initialise_chip_select_pins(void) {
+    const uint chip_select_pins[] = {
+        BMP585_CS_PIN,
+        LIS3MDL_CS_PIN,
+        FLASH_CS_PIN,
+        UNUSED_CS_PIN
+    };
+    for (size_t i = 0; i < count_of(chip_select_pins); ++i) {
+        gpio_init(chip_select_pins[i]);
+        gpio_put(chip_select_pins[i], 1);
+        gpio_set_dir(chip_select_pins[i], GPIO_OUT);
+    }
+}
+
 int main(void) {
     /* Initialise board I/O before selecting the USB operating mode. */
     board_initialise();
+    initialise_chip_select_pins();
+    w25q128_set_cs_pin(FLASH_CS_PIN);
 
     bool mass_storage_mode = board_format_mode_active();
     if (!usb_initialise(mass_storage_mode)) {
@@ -56,6 +77,15 @@ int main(void) {
     }
     if (!bmp585_configure(&sensor)) {
         usb_printf("BMP585 configuration failed\r\n");
+    }
+
+    /* Initialise and configure the LIS3MDL for periodic measurements. */
+    lis3mdl_sensor_t magnetometer;
+    if (!lis3mdl_sensor_init(&magnetometer, LIS3MDL_CS_PIN)) {
+        usb_printf("LIS3MDL power-up check failed; attempting data reads\r\n");
+    }
+    if (!lis3mdl_configure(&magnetometer)) {
+        usb_printf("LIS3MDL configuration failed\r\n");
     }
 
     uint8_t press_count = 0;
@@ -96,19 +126,27 @@ int main(void) {
             }
         }
 
-        /* Read and log one BMP585 sample at each scheduled interval. */
+        /* Read and log both sensor samples at each scheduled interval. */
         if (time_reached(next_sensor)) {
-            bmp585_data_t data;
-            if (bmp585_read_data(&sensor, &data)) {
-                if (data_logger_is_open()) {
-                    FRESULT result = data_logger_write_sensor_row(&data);
-                    if (result != FR_OK) {
-                        status_report_fatfs_error("Write CSV row", result);
-                        data_logger_close();
-                    }
-                }
-            } else {
+            bmp585_data_t bmp_data;
+            lis3mdl_data_t lis_data;
+            bool bmp_ok = bmp585_read_data(&sensor, &bmp_data);
+            bool lis_ok = lis3mdl_read_data(&magnetometer, &lis_data);
+
+            if (!bmp_ok) {
                 usb_printf("BMP585 data read failed\r\n");
+            }
+            if (!lis_ok) {
+                usb_printf("LIS3MDL data read failed\r\n");
+            }
+
+            if (bmp_ok && lis_ok && data_logger_is_open()) {
+                FRESULT result =
+                    data_logger_write_sensor_row(&bmp_data, &lis_data);
+                if (result != FR_OK) {
+                    status_report_fatfs_error("Write CSV row", result);
+                    data_logger_close();
+                }
             }
 
             /* Advance from the scheduled time and skip missed intervals. */

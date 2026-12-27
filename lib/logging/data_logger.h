@@ -2,14 +2,16 @@
 #define DATA_LOGGER_H
 
 #include "bmp585/BMP585Sensor.h"
+#include "lis3mdl/LIS3MDLSensor.h"
 #include "ff.h"
 
 #include <stdbool.h>
 
 /* Mount the filesystem and create a new log file. */
 FRESULT data_logger_start(void);
-/* Append one BMP585 pressure/temperature row when the log has room. */
-FRESULT data_logger_write_sensor_row(const bmp585_data_t *data);
+/* Append one timestamped row for both sensors when the log has room. */
+FRESULT data_logger_write_sensor_row(const bmp585_data_t *bmp_data,
+                                     const lis3mdl_data_t *lis_data);
 /* Flush and close the active log file. */
 FRESULT data_logger_close(void);
 /* Format the flash volume and restore its volume label. */
