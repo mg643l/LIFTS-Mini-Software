@@ -221,7 +221,7 @@ FRESULT data_logger_write_sensor_row(const bmp585_data_t *bmp_data,
     char row[192];
     int length = snprintf(
         row, sizeof(row),
-        "%llu,%lu.%02lu,%s%lu.%02lu,%s%lu.%02lu,%s,%s,%s,%s,%s,%s,%s,%s,%s\r\n",
+        "%llu,%lu.%02lu,%s%lu.%02lu,%s%lu.%02lu,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\r\n",
         (unsigned long long)(time_us_64() / 1000),
         (unsigned long)(pressure_centi / 100),
         (unsigned long)(pressure_centi % 100),
