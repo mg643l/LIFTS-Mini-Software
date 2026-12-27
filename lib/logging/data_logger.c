@@ -105,8 +105,8 @@ static FRESULT create_log_file(void) {
         log_file_open = true;
         log_rows_since_sync = 0;
         static const char header[] =
-            "timestamp_ms,pressure_pa,altitude_m,temperature_c,magnetic_x_t,"
-            "magnetic_y_t,magnetic_z_t,imu_temperature_c,gyro_x_dps,"
+            "timestamp_ms,pressure_pa,altitude_m,temperature_c,magnetic_x_ut,"
+            "magnetic_y_ut,magnetic_z_ut,imu_temperature_c,gyro_x_dps,"
             "gyro_y_dps,gyro_z_dps,accel_x_g,accel_y_g,accel_z_g\r\n";
         UINT bytes_written = 0;
         result = f_write(&log_file, header, sizeof(header) - 1,
@@ -176,15 +176,15 @@ FRESULT data_logger_write_sensor_row(uint64_t timestamp_ms,
     };
     char formatted_magnetic_values[sizeof(magnetic_values) / sizeof(magnetic_values[0])][16];
     for (size_t i = 0; i < sizeof(magnetic_values) / sizeof(magnetic_values[0]); ++i) {
-        int64_t scaled_value = (int64_t)(magnetic_values[i] * 100000000.0f);
+        int32_t scaled_value = (int32_t)(magnetic_values[i] * 1000000.0f * 100.0f);
         int64_t magnitude = scaled_value < 0
-            ? -(scaled_value)
+            ? -(int64_t)scaled_value
             : scaled_value;
         int formatted_length = snprintf(
             formatted_magnetic_values[i], sizeof(formatted_magnetic_values[i]),
-            "%s%llu.%08llu", scaled_value < 0 ? "-" : "",
-            (unsigned long long)(magnitude / 100000000),
-            (unsigned long long)(magnitude % 100000000));
+            "%s%lu.%02lu", scaled_value < 0 ? "-" : "",
+            (unsigned long)(magnitude / 100),
+            (unsigned long)(magnitude % 100));
         if (formatted_length < 0 ||
             (size_t)formatted_length >= sizeof(formatted_magnetic_values[i])) {
             return FR_INVALID_PARAMETER;
