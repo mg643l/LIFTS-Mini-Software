@@ -21,7 +21,7 @@
 #define FLASH_CS_PIN 17
 #define FORMAT_PRESS_COUNT 5
 #define FORMAT_PRESS_GAP_MS 1000
-#define SENSOR_INTERVAL_MS 1000
+#define SENSOR_INTERVAL_MS 20
 #define STATUS_INTERVAL_MS 5000
 
 static void initialise_chip_select_pins(void) {

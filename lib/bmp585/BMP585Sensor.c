@@ -139,7 +139,7 @@ bool bmp585_configure(const bmp585_sensor_t *sensor) {
     }
 
     const uint8_t deep_dis = 1;
-    const uint8_t odr = BMP585_ODR_50_HZ;
+    const uint8_t odr = BMP585_ODR_100_HZ;
     const uint8_t odr_config = (uint8_t)((deep_dis << 7) | (odr << 2) |
                                          (BMP585_MODE_NORMAL & 0x03));
     if (!bmp585_write_register(sensor, REG_BMP585_ODR_CONFIG, odr_config)) {

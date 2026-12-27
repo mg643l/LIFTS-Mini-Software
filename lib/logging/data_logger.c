@@ -10,13 +10,13 @@
 
 /* FatFs volume settings and log limits. */
 #define FAT_VOLUME_LABEL "0:LIFTS MINI"
-#define LOG_MAX_LINES 100
 #define LOG_FILE_COUNT 1000
+#define LOG_SYNC_INTERVAL_ROWS 50
 
 static FATFS filesystem;
 static FIL log_file;
 static bool log_file_open;
-static uint16_t log_row_count;
+static uint8_t log_rows_since_sync;
 
 /* Convert an ASCII character to upper case. */
 static char uppercase_ascii(char character) {
@@ -104,7 +104,7 @@ static FRESULT create_log_file(void) {
         }
 
         log_file_open = true;
-        log_row_count = 0;
+        log_rows_since_sync = 0;
         static const char header[] =
             "timestamp_ms,pressure_pa,altitude_m,temperature_c,magnetic_x_t,"
             "magnetic_y_t,magnetic_z_t,imu_temperature_c,gyro_x_dps,"
@@ -149,8 +149,7 @@ FRESULT data_logger_write_sensor_row(const bmp585_data_t *bmp_data,
         return FR_INVALID_PARAMETER;
     }
 
-    /* Stop adding rows once the configured row limit is reached. */
-    if (!log_file_open || log_row_count >= LOG_MAX_LINES - 1) {
+    if (!log_file_open) {
         return FR_OK;
     }
 
@@ -251,9 +250,12 @@ FRESULT data_logger_write_sensor_row(const bmp585_data_t *bmp_data,
         result = FR_DISK_ERR;
     }
     if (result == FR_OK) {
-        result = f_sync(&log_file);
-        if (result == FR_OK) {
-            log_row_count++;
+        log_rows_since_sync++;
+        if (log_rows_since_sync >= LOG_SYNC_INTERVAL_ROWS) {
+            result = f_sync(&log_file);
+            if (result == FR_OK) {
+                log_rows_since_sync = 0;
+            }
         }
     }
     return result;
