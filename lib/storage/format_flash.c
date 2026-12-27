@@ -3,6 +3,7 @@
 #include "board/board.h"
 #include "logging/data_logger.h"
 #include "status/status.h"
+#include "storage/flash_diskio.h"
 #include "storage/w25q128.h"
 #include "usb/usb.h"
 
@@ -22,6 +23,12 @@ void format_flash(void) {
 
     if (!w25q128_initialise()) {
         status_report_error("Format cancelled: W25Q128JV not detected");
+        board_led_set(false);
+        return;
+    }
+
+    if (!flash_disk_format()) {
+        status_report_error("Flash wear-level format initialization failed");
         board_led_set(false);
         return;
     }

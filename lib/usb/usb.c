@@ -6,7 +6,6 @@
 #include "pico/stdlib.h"
 #include "ff.h"
 #include "diskio.h"
-#include "storage/w25q128.h"
 #include "tusb.h"
 
 #define CDC_PRINTF_BUFFER_SIZE 256
@@ -114,7 +113,14 @@ bool tud_msc_test_unit_ready_cb(uint8_t lun) {
 void tud_msc_capacity_cb(uint8_t lun, uint32_t *block_count,
                          uint16_t *block_size) {
     (void)lun;
-    *block_count = W25Q128_CAPACITY_BYTES / MSC_BLOCK_SIZE;
+    LBA_t sector_count = 0;
+    if (msc_disk_ready() &&
+        disk_ioctl(MSC_LOGICAL_UNIT, GET_SECTOR_COUNT, &sector_count) ==
+            RES_OK) {
+        *block_count = (uint32_t)sector_count;
+    } else {
+        *block_count = 0;
+    }
     *block_size = MSC_BLOCK_SIZE;
 }
 

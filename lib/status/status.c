@@ -1,6 +1,6 @@
 #include "status/status.h"
 
-#include "storage/w25q128.h"
+#include "diskio.h"
 #include "usb/usb.h"
 
 #include "ff.h"
@@ -46,8 +46,10 @@ void status_print(void) {
         DWORD free_clusters = 0;
         FATFS *filesystem = NULL;
         FRESULT result = f_getfree("0:", &free_clusters, &filesystem);
+        LBA_t sector_count = 0;
 
-        if (result != FR_OK || filesystem == NULL) {
+        if (result != FR_OK || filesystem == NULL ||
+            disk_ioctl(0, GET_SECTOR_COUNT, &sector_count) != RES_OK) {
             usb_printf("%s; Flash usage unavailable\r\n",
                        error_occurred ? last_error_message
                                       : "All systems okay");
@@ -55,14 +57,14 @@ void status_print(void) {
         }
 
         const uint32_t sector_size = 512u;
-        const uint32_t max_bytes = W25Q128_CAPACITY_BYTES;
+        const uint64_t max_bytes = (uint64_t)sector_count * sector_size;
         const uint64_t free_bytes =
             (uint64_t)free_clusters * filesystem->csize * sector_size;
         const uint64_t used_bytes =
             free_bytes < max_bytes
                 ? (uint64_t)max_bytes - free_bytes
                 : 0u;
-        const uint32_t max_kb = max_bytes / 1024u;
+        const uint32_t max_kb = (uint32_t)(max_bytes / 1024u);
         const uint32_t used_kb = (uint32_t)((used_bytes + 512u) / 1024u);
         const uint32_t percentage =
             max_kb == 0u ? 0u : (used_kb * 100u) / max_kb;
