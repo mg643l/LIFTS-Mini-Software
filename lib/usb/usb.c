@@ -164,9 +164,16 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset,
         memcpy(msc_block_buffer + offset, buffer, bufsize);
         buffer = msc_block_buffer;
     }
-    return disk_write(MSC_LOGICAL_UNIT, buffer, lba, 1) == RES_OK
-               ? (int32_t)bufsize
-               : -1;
+
+    if (disk_write(MSC_LOGICAL_UNIT, buffer, lba, 1) != RES_OK) {
+        return -1;
+    }
+
+    /* TinyUSB sends command status before its write-complete callback. */
+    if (disk_ioctl(MSC_LOGICAL_UNIT, CTRL_SYNC, NULL) != RES_OK) {
+        return -1;
+    }
+    return (int32_t)bufsize;
 }
 
 int32_t tud_msc_scsi_cb(uint8_t lun, uint8_t const scsi_cmd[16],
@@ -176,10 +183,4 @@ int32_t tud_msc_scsi_cb(uint8_t lun, uint8_t const scsi_cmd[16],
     (void)buffer;
     (void)bufsize;
     return -1;
-}
-
-void tud_msc_write10_complete_cb(uint8_t lun) {
-    if (lun == MSC_LOGICAL_UNIT) {
-        disk_ioctl(MSC_LOGICAL_UNIT, CTRL_SYNC, NULL);
-    }
 }
